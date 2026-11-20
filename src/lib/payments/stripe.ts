@@ -71,6 +71,47 @@ export async function createPaymentIntent(input: {
   }
 }
 
+/**
+ * PaymentIntent for extra baggage bought after booking. Tagged
+ * `kind: "baggage"` so the webhook routes it away from flight fulfilment.
+ * One PaymentIntent per pending purchase (idempotent on the purchase id).
+ */
+export async function createBaggagePaymentIntent(input: {
+  amountCents: number;
+  purchaseId: string;
+  bookingId: string;
+  description: string;
+  receiptEmail?: string;
+}) {
+  const client = getStripeClient();
+  try {
+    const intent = await client.paymentIntents.create(
+      {
+        amount: Math.round(input.amountCents),
+        currency: "aud",
+        payment_method_types: ["card"],
+        description: input.description.slice(0, 500),
+        receipt_email: input.receiptEmail || undefined,
+        metadata: {
+          kind: "baggage",
+          purchaseId: input.purchaseId,
+          bookingId: input.bookingId,
+        },
+      },
+      { idempotencyKey: `baggage:${input.purchaseId}` },
+    );
+    if (!intent.client_secret) {
+      throw new Error("Stripe did not return a client secret");
+    }
+    return { id: intent.id, clientSecret: intent.client_secret };
+  } catch (error) {
+    if (error instanceof Stripe.errors.StripeError) {
+      throw new Error(error.message);
+    }
+    throw error;
+  }
+}
+
 export function constructStripeWebhookEvent(
   payload: string | Buffer,
   signature: string,

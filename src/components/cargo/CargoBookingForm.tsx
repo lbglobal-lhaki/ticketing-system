@@ -9,6 +9,8 @@ import { submitCargoBookingAction } from "@/lib/actions/cargoBooking";
 import {
   CARGO_CLASSIFICATIONS,
   CARGO_DESCRIPTION_MAX,
+  CARGO_DESCRIPTION_MIN,
+  CARGO_DESCRIPTION_REQUIRED_MESSAGE,
   CARGO_HANDLING,
   CARGO_PACKAGING,
   CARGO_PAYMENT_METHODS,
@@ -515,22 +517,44 @@ export function CargoBookingForm({
           <CheckGroup name="classification" options={CARGO_CLASSIFICATIONS} />
         </div>
 
+        <div
+          id="cargo-description-note"
+          className="sm:col-span-2 rounded-xl border border-accent/30 bg-accent/5 px-4 py-3 text-sm text-foreground"
+        >
+          <p>
+            <strong>Important:</strong> Please ensure that you declare all items
+            accurately and provide a detailed description of the contents of
+            your cargo, including the quantity of each item. For example:{" "}
+            <em>T-shirt – 7 nos.</em>
+          </p>
+        </div>
+
         <Field
           label="Description of goods"
           required
           error={err("description")}
-          hint={`Be specific — customs relies on this. Up to ${CARGO_DESCRIPTION_MAX} characters.`}
+          hint={`List each item and its quantity. Up to ${CARGO_DESCRIPTION_MAX} characters.`}
           wide
         >
           <textarea
             name="description"
-            rows={3}
+            rows={4}
             required
+            minLength={CARGO_DESCRIPTION_MIN}
             maxLength={CARGO_DESCRIPTION_MAX}
             data-field-key="description"
             aria-invalid={err("description") ? true : undefined}
+            aria-describedby="cargo-description-note"
+            // Browser validation shows the client's wording, not the generic
+            // "Please fill out this field." The server enforces the same rule.
+            onInvalid={(e) =>
+              e.currentTarget.setCustomValidity(
+                CARGO_DESCRIPTION_REQUIRED_MESSAGE,
+              )
+            }
+            onInput={(e) => e.currentTarget.setCustomValidity("")}
             className={labeledControlClass(fieldClass, err("description"))}
-            placeholder="e.g. 3 cartons of handwoven textiles and 1 carton of packaged tea"
+            placeholder={"e.g. T-shirt – 7 nos.\nPackaged tea – 3 boxes\nHandwoven scarf – 2 nos."}
           />
         </Field>
 

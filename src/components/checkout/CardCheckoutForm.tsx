@@ -29,6 +29,8 @@ type CardCheckoutFormProps = {
   partyFareCents: number;
   /** Extra for window / exit-row seats. */
   seatFeeCents?: number;
+  /** Extra checked baggage picked on the passenger step. */
+  extraBaggageCents?: number;
   includeGst: boolean;
   initialPassenger: {
     passengerName: string;
@@ -60,6 +62,7 @@ export function CardCheckoutForm({
   maxSeats,
   partyFareCents,
   seatFeeCents = 0,
+  extraBaggageCents = 0,
   includeGst,
   initialPassenger,
   stripe,
@@ -82,7 +85,8 @@ export function CardCheckoutForm({
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
-  const fareCents = partyFareCents + Math.max(0, seatFeeCents);
+  const fareCents =
+    partyFareCents + Math.max(0, seatFeeCents) + Math.max(0, extraBaggageCents);
   const fee = useMemo(
     () => calculateCardServiceFee(fareCents, { includeGst }),
     [fareCents, includeGst],
@@ -296,6 +300,12 @@ export function CardCheckoutForm({
               <dd className="font-medium">{formatAud(seatFeeCents)}</dd>
             </div>
           ) : null}
+          {extraBaggageCents > 0 ? (
+            <div className="flex justify-between gap-4">
+              <dt className="text-muted">Extra baggage</dt>
+              <dd className="font-medium">{formatAud(extraBaggageCents)}</dd>
+            </div>
+          ) : null}
           <div className="flex justify-between gap-4">
             <dt className="text-muted">
               Service charge{" "}
@@ -322,7 +332,7 @@ export function CardCheckoutForm({
         <p className="mt-3 text-xs text-muted">
           A service charge applies to online card payments.
           {fee.includeGst
-            ? ` GST (${fee.gstRateLabel}) is added on top of the fare${seatFeeCents > 0 ? ", seat extras," : ""} and service charge — it is not included in those amounts.`
+            ? ` GST (${fee.gstRateLabel}) is added on top of the fare${seatFeeCents > 0 ? ", seat extras," : ""}${extraBaggageCents > 0 ? ", extra baggage," : ""} and service charge — it is not included in those amounts.`
             : " This promotional fare is charged at the advertised amount; GST is not added at checkout."}
         </p>
       </div>

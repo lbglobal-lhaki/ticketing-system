@@ -3,6 +3,7 @@ import { airportLabel, formatFlightTime } from "@/lib/format";
 import { formatAud } from "@/lib/pricing";
 import type { CheckoutQuoteState } from "@/lib/checkout/loadQuote";
 import { quoteSeatFeeFromQuote } from "@/lib/seats/selection";
+import { quoteExtraBaggageCents } from "@/lib/booking/extraBaggage";
 
 export function CheckoutShell({
   children,
@@ -48,6 +49,7 @@ export function QuoteSummaryCard({
 }) {
   const { quote, isRound } = state;
   const seatFeeCents = quoteSeatFeeFromQuote(quote, state.seatRates);
+  const extraBaggageCents = quoteExtraBaggageCents(quote);
 
   return (
     <aside className="min-w-0 rounded-2xl border border-line bg-surface/85 p-5 backdrop-blur-sm sm:rounded-none sm:p-8">
@@ -133,11 +135,16 @@ export function QuoteSummaryCard({
               : "Price per seat"}
           </p>
           <p className="mt-2 font-[family-name:var(--font-syne)] text-4xl font-semibold tracking-tight">
-            {formatAud(quote.quotedPriceCents + seatFeeCents)}
+            {formatAud(quote.quotedPriceCents + seatFeeCents + extraBaggageCents)}
           </p>
           {seatFeeCents > 0 ? (
             <p className="mt-2 text-sm text-muted">
               Includes {formatAud(seatFeeCents)} seat extras
+            </p>
+          ) : null}
+          {extraBaggageCents > 0 ? (
+            <p className="mt-2 text-sm text-muted">
+              Includes {formatAud(extraBaggageCents)} extra baggage
             </p>
           ) : null}
           <p className="mt-2 text-sm text-muted">

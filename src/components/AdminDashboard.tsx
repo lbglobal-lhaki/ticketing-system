@@ -66,6 +66,13 @@ import {
 import { SubmitButton } from "@/components/SubmitButton";
 import { CancelBookingDialog } from "@/components/admin/CancelBookingDialog";
 import { CancellationsAdminPanel } from "@/components/admin/CancellationsAdminPanel";
+import { ExtraBaggageOptionsAdmin } from "@/components/admin/ExtraBaggageOptionsAdmin";
+import { PassengerListAdminPanel } from "@/components/admin/PassengerListAdminPanel";
+import type { ExtraBaggageOptionRow } from "@/lib/booking/extraBaggage";
+import type {
+  ManifestSector,
+  PassengerManifest,
+} from "@/lib/booking/passengerManifest.shared";
 import type {
   OverbookedFlight,
   SeatReviewRow,
@@ -189,6 +196,10 @@ type BookingPassengerRow = {
   dateOfBirth: string | null;
   priceCents: number;
   allocatesSeat: boolean;
+  /** Formatted meal preference, "" if none given. */
+  meal?: string;
+  /** Online extra baggage, e.g. "+10 kg". "" if none. */
+  extraBaggage?: string;
 };
 
 type BookingRow = {
@@ -243,6 +254,7 @@ type Tab =
   | "form"
   | "bookings"
   | "cancellations"
+  | "passengers"
   | "invoices"
   | "cargo"
   | "settings"
@@ -254,6 +266,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "form", label: "Add / Edit" },
   { id: "bookings", label: "Bookings" },
   { id: "cancellations", label: "Cancellations" },
+  { id: "passengers", label: "Passenger lists" },
   { id: "invoices", label: "Invoices" },
   { id: "cargo", label: "Cargo" },
   { id: "settings", label: "Pricing & capacity" },
@@ -268,7 +281,7 @@ const TABS: { id: Tab; label: string }[] = [
 const NAV_GROUPS: { label: string; ids: Tab[] }[] = [
   { label: "Overview", ids: ["analytics"] },
   { label: "Inventory", ids: ["flights", "form"] },
-  { label: "Sales", ids: ["bookings", "cancellations", "invoices"] },
+  { label: "Sales", ids: ["bookings", "cancellations", "passengers", "invoices"] },
   { label: "Operations", ids: ["cargo", "settings", "deleted"] },
 ];
 
@@ -298,6 +311,11 @@ const PAGE_META: Record<Tab, { title: string; description: string }> = {
     description:
       "Cancelled bookings and whether their seats go back on sale — plus any flight that is oversold.",
   },
+  passengers: {
+    title: "Passenger lists",
+    description:
+      "Everyone booked on a sector in a given month, with meals and extra baggage. Download it as a spreadsheet.",
+  },
   invoices: {
     title: "Invoices",
     description:
@@ -311,7 +329,7 @@ const PAGE_META: Record<Tab, { title: string; description: string }> = {
   settings: {
     title: "Pricing & capacity",
     description:
-      "Seat surcharges, cargo rates, and the payload passengers and freight share.",
+      "Seat surcharges, extra baggage prices, cargo rates, and the payload passengers and freight share.",
   },
   deleted: {
     title: "Deleted",
@@ -663,6 +681,10 @@ export function AdminDashboard({
   seatReviewQueue,
   overbookedFlights,
   seatReviewCount,
+  baggageOptions = [],
+  passengerManifest = null,
+  manifestMonths = [],
+  manifestSectors = [],
   analytics,
   settings,
   adminRole = "admin",
@@ -681,6 +703,12 @@ export function AdminDashboard({
   overbookedFlights: OverbookedFlight[];
   /** Pending seat reviews, counted server-side on every tab. */
   seatReviewCount: number;
+  /** Loaded only on the Settings tab. */
+  baggageOptions?: ExtraBaggageOptionRow[];
+  /** Loaded only on the Passenger lists tab. */
+  passengerManifest?: PassengerManifest | null;
+  manifestMonths?: string[];
+  manifestSectors?: ManifestSector[];
   analytics: SystemAnalytics;
   settings: AdminSiteSettings;
   adminRole?: AdminRole;
@@ -718,7 +746,10 @@ export function AdminDashboard({
   const [fareRows, setFareRows] = useState<FareRow[]>(() => defaultFareRows());
   const [flightQuery, setFlightQuery] = useState("");
   const [flightFilter, setFlightFilter] = useState("all");
-  const [bookingQuery, setBookingQuery] = useState("");
+  // ?q= lets staff-alert emails deep-link straight to one booking.
+  const [bookingQuery, setBookingQuery] = useState(
+    () => searchParams.get("q") ?? "",
+  );
   const [bookingFilter, setBookingFilter] = useState("all");
   const [walkInOutboundChoice, setWalkInOutboundChoice] = useState("");
   const [walkInReturnChoice, setWalkInReturnChoice] = useState("");
@@ -3125,6 +3156,16 @@ export function AdminDashboard({
                             {formatSpecialAssistance(b.specialAssistance)}
                           </p>
                         ) : null}
+                        {b.passengers
+                          ?.filter((p) => p.meal || p.extraBaggage)
+                          .map((p, i) => (
+                            <p key={`${p.fullName}-${i}`} className="text-xs text-muted">
+                              {p.fullName}:{" "}
+                              {[p.meal, p.extraBaggage ? `Extra baggage ${p.extraBaggage}` : ""]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </p>
+                          ))}
                       </Td>
                       <Td muted>
                         {b.flight.cabinClass === "business"
@@ -3343,7 +3384,22 @@ export function AdminDashboard({
       )}
 
       {tab === "settings" && canAccessAdminTab(adminRole, "settings") && (
-        <SettingsAdminPanel settings={settings} />
+        <div className="space-y-5">
+          <SettingsAdminPanel settings={settings} />
+          <ExtraBaggageOptionsAdmin options={baggageOptions} />
+        </div>
+      )}
+
+      {tab === "passengers" && (
+        passengerManifest ? (
+          <PassengerListAdminPanel
+            manifest={passengerManifest}
+            months={manifestMonths}
+            sectors={manifestSectors}
+          />
+        ) : (
+          <p className="text-sm text-muted">Loading passenger lists…</p>
+        )
       )}
 
       {tab === "cancellations" && (

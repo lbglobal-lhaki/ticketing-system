@@ -1,5 +1,6 @@
 import type Stripe from "stripe";
 import { confirmBooking } from "@/lib/booking/confirmBooking";
+import { quoteExtraBaggageCents } from "@/lib/booking/extraBaggage";
 import { quotePartyFareCents } from "@/lib/booking/passengers";
 import { passengerDraftFromQuote } from "@/lib/checkout/passengerDraft";
 import { prisma } from "@/lib/db";
@@ -189,7 +190,7 @@ export async function fulfillCardPayment(input: {
   }
   const includeGst = exclusiveGstAppliesToFare(quote);
   const { totalCents, serviceFeeCents } = calculateCardServiceFee(
-    fareCents + seatFeeCents,
+    fareCents + seatFeeCents + quoteExtraBaggageCents(quote),
     { includeGst },
   );
 

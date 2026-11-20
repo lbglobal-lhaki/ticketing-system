@@ -48,8 +48,15 @@ import {
   quotePartyFareCents,
   seatedCountFromMix,
   travellerDisplayName,
+  type TravellerDraft,
 } from "@/lib/booking/passengers";
 import { specialAssistanceToJson } from "@/lib/booking/specialAssistance";
+import { EMPTY_MEAL, normaliseMeal, type MealFields } from "@/lib/booking/meals";
+import {
+  flightsOnTrip,
+  pickFromDraft,
+  quoteExtraBaggageCents,
+} from "@/lib/booking/extraBaggage";
 import { catalogueGstInvoiceFields } from "@/lib/payments/fees";
 import { occupiedSeatsForFlight } from "@/lib/seats/occupancy";
 import { CUSTOMER_SEAT_SELECTION_ENABLED } from "@/lib/seats/customerSeatSelection";
@@ -558,10 +565,13 @@ export async function confirmBooking(input: {
           seatRates,
         );
         const gstFields = catalogueGstInvoiceFields(quote);
+        // Priced when the passenger step was saved; the card PaymentIntent
+        // was created for (and fulfilment re-checked) this same amount.
+        const extraBaggageCents = quoteExtraBaggageCents(quote);
         const totals = computeInvoiceTotals({
           airfareCents: fareCents,
           airportTaxesCents: 0,
-          extraBaggageCents: 0,
+          extraBaggageCents,
           travelInsuranceCents: 0,
           otherChargesCents,
           serviceFeeCents,
@@ -601,7 +611,24 @@ export async function confirmBooking(input: {
           seatOutbound: string;
           seatReturn: string;
           seatFeeCents: number;
+        } & MealFields & {
+          extraBaggageKg: number;
+          extraBaggageLabel: string;
+          extraBaggageCents: number;
         }> = [];
+        const flights = flightsOnTrip(roundTrip);
+        const extrasFor = (d: TravellerDraft | undefined) => {
+          if (!d || d.passengerType === "infant") {
+            return { ...EMPTY_MEAL, extraBaggageKg: 0, extraBaggageLabel: "", extraBaggageCents: 0 };
+          }
+          const bag = pickFromDraft(d);
+          return {
+            ...normaliseMeal(d),
+            extraBaggageKg: bag.extraBaggageKg,
+            extraBaggageLabel: bag.extraBaggageLabel,
+            extraBaggageCents: bag.extraBaggageUnitCents * flights,
+          };
+        };
         const expected =
           (quote.unitAdultFareCents > 0
             ? adultsN + childrenN + infantsN
@@ -646,6 +673,7 @@ export async function confirmBooking(input: {
               dateOfBirth,
               priceCents,
               ...passengerSeatFields(d, cabin, roundTrip, seatRates),
+              ...extrasFor(d),
             });
           } else if (i === 0) {
             travellers.push({
@@ -658,6 +686,7 @@ export async function confirmBooking(input: {
               dateOfBirth: null,
               priceCents: 0,
               ...passengerSeatFields(draftList[0], cabin, roundTrip, seatRates),
+              ...extrasFor(draftList[0]),
             });
           } else {
             travellers.push({
@@ -672,6 +701,7 @@ export async function confirmBooking(input: {
               seatOutbound: "",
               seatReturn: "",
               seatFeeCents: 0,
+              ...extrasFor(undefined),
             });
           }
         }
@@ -741,6 +771,12 @@ export async function confirmBooking(input: {
                 seatOutbound: pax.seatOutbound,
                 seatReturn: pax.seatReturn,
                 seatFeeCents: pax.seatFeeCents,
+                mealPreference: pax.mealPreference,
+                mealAllergies: pax.mealAllergies,
+                mealNote: pax.mealNote,
+                extraBaggageKg: pax.extraBaggageKg,
+                extraBaggageLabel: pax.extraBaggageLabel,
+                extraBaggageCents: pax.extraBaggageCents,
               })),
             },
           },
@@ -763,7 +799,7 @@ export async function confirmBooking(input: {
             serviceFeeCents,
             airfareCents: fareCents,
             airportTaxesCents: 0,
-            extraBaggageCents: 0,
+            extraBaggageCents,
             travelInsuranceCents: 0,
             otherChargesCents,
             gstRateBps: gstFields.gstRateBps,

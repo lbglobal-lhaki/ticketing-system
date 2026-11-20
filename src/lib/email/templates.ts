@@ -75,6 +75,7 @@ export function eTicketEmail(data: BookingDocumentData) {
     `${brand.siteUrl}/documents/eticket/${encodeURIComponent(data.bookingRef)}`,
     data.accessToken,
   );
+  const manageUrl = `${brand.siteUrl.replace(/\/$/, "")}/manage-booking?ref=${encodeURIComponent(data.bookingRef)}`;
 
   const html = `
   <div style="font-family:Georgia,serif;color:#0F172A;line-height:1.55;max-width:640px">
@@ -99,6 +100,7 @@ export function eTicketEmail(data: BookingDocumentData) {
     }</p>
     ${specialAssistanceEmailHtml(data)}
     <p><a href="${travelUrl}">View travel document online</a></p>
+    <p>Need more checked baggage? <a href="${manageUrl}">Add extra baggage online</a> up to 24 hours before departure.</p>
     ${
       data.invoice
         ? `<p>Your tax invoice / receipt is emailed separately by our accounts team.</p>`
@@ -126,6 +128,7 @@ Return terminal: ${terminalLine(data.returnFlight)}
 }${specialAssistanceEmailText(data)}
 
 Travel document: ${travelUrl}
+Add extra baggage: ${manageUrl}
 ${data.invoice ? "Your tax invoice / receipt is emailed separately by our accounts team.\n" : ""}
 Kind regards,
 Ticketing Team

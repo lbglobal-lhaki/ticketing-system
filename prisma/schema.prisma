@@ -342,9 +342,14 @@ model Booking {
   seatReturnDecidedAt DateTime?
   seatReturnDecidedBy String         @default("")
   seatReturnNote      String         @default("")
+  /// When the ticketing inbox was alerted about this new online booking.
+  /// Claimed with a compare-and-set so the checkout action and the Stripe
+  /// webhook (which race on card payments) alert exactly once.
+  staffNotifiedAt     DateTime?
   createdAt           DateTime       @default(now())
   invoice             Invoice?
   passengers          BookingPassenger[]
+  baggagePurchases    BaggagePurchase[]
 
   @@index([flightId])
   @@index([email])
@@ -383,7 +388,57 @@ model BookingPassenger {
   seatOutbound   String        @default("")
   seatReturn     String        @default("")
   seatFeeCents   Int           @default(0)
+  /// "" (no preference) | "veg" | "non_veg" — see lib/booking/meals.ts.
+  mealPreference String        @default("")
+  /// Free-text allergies / dietary restrictions given by the passenger.
+  mealAllergies  String        @default("")
+  /// Any other meal note for the crew / caterer.
+  mealNote       String        @default("")
+  /// Extra checked baggage bought online (kg, applies to every flight on the
+  /// booking). Separate from Booking.extraBaggageKg, which is the admin's
+  /// walk-in bag count priced at the fixed per-bag rate.
+  extraBaggageKg    Int        @default(0)
+  /// Option label at purchase time, e.g. "+10 kg".
+  extraBaggageLabel String     @default("")
+  /// Total paid for this passenger's extra baggage across all flights (cents).
+  extraBaggageCents Int        @default(0)
   createdAt      DateTime      @default(now())
+
+  @@index([bookingId])
+}
+
+/// Admin-priced extra baggage passengers can buy online, at checkout or later.
+/// Price is per passenger, per flight.
+model ExtraBaggageOption {
+  id         String   @id @default(cuid())
+  label      String
+  kg         Int
+  priceCents Int
+  active     Boolean  @default(true)
+  sortOrder  Int      @default(0)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([active, sortOrder])
+}
+
+/// Extra baggage bought after the booking was made ("Manage booking").
+/// Created as `pending` before the card payment; flipped to `paid` exactly
+/// once when the PaymentIntent succeeds (checkout action or Stripe webhook).
+model BaggagePurchase {
+  id                    String   @id @default(cuid())
+  bookingId             String
+  booking               Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  /// [{ passengerId, optionId, label, kg, unitCents, flights, totalCents }]
+  items                 Json
+  subtotalCents         Int
+  serviceFeeCents       Int      @default(0)
+  amountCents           Int
+  stripePaymentIntentId String?  @unique
+  /// "pending" | "paid"
+  status                String   @default("pending")
+  paidAt                DateTime?
+  createdAt             DateTime @default(now())
 
   @@index([bookingId])
 }

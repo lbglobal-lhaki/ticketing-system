@@ -79,6 +79,14 @@ export function isMailboxConfigured(mailbox: MailboxName) {
   return Boolean(readMailboxConfig(mailbox));
 }
 
+/**
+ * The inbox address of one of our own mailboxes, for internal staff alerts
+ * (the mailbox emails itself). Null when that mailbox is not configured.
+ */
+export function mailboxInboxAddress(mailbox: MailboxName): string | null {
+  return readMailboxConfig(mailbox)?.address ?? null;
+}
+
 export function isEmailConfigured() {
   return (
     isMailboxConfigured("ticketing") ||

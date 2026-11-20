@@ -2,6 +2,9 @@ import { after } from "next/server";
 import { NextResponse } from "next/server";
 import type Stripe from "stripe";
 import { sendBookingConfirmationBundle } from "@/lib/email/bookingMail";
+import { notifyStaffOfOnlineBooking } from "@/lib/email/staffAlerts";
+import { fulfillBaggagePurchase } from "@/lib/booking/baggagePurchase";
+import { sendBaggagePurchaseEmails } from "@/lib/email/baggageMail";
 import { fulfillCardPayment } from "@/lib/payments/fulfillCardPayment";
 import { constructStripeWebhookEvent } from "@/lib/payments/stripe";
 
@@ -32,7 +35,20 @@ export async function POST(request: Request) {
   }
 
   try {
-    if (event.type === "payment_intent.succeeded") {
+    if (
+      event.type === "payment_intent.succeeded" &&
+      (event.data.object as Stripe.PaymentIntent).metadata?.kind === "baggage"
+    ) {
+      const intent = event.data.object as Stripe.PaymentIntent;
+      const result = await fulfillBaggagePurchase(intent.id);
+      if (result.ok && !result.alreadyFulfilled) {
+        const purchaseId = result.purchaseId;
+        after(() => sendBaggagePurchaseEmails(purchaseId));
+      }
+      if (!result.ok) {
+        console.error("stripe webhook baggage fulfil failed", intent.id, result.error);
+      }
+    } else if (event.type === "payment_intent.succeeded") {
       const intent = event.data.object as Stripe.PaymentIntent;
       const result = await fulfillCardPayment({
         paymentIntentId: intent.id,
@@ -47,6 +63,12 @@ export async function POST(request: Request) {
             console.error("webhook confirmation email failed", err);
           }
         });
+      }
+
+      if (result.ok) {
+        // Idempotent: the checkout action may already have sent it.
+        const alertBookingId = result.booking.id;
+        after(() => notifyStaffOfOnlineBooking(alertBookingId));
       }
 
       if (!result.ok) {

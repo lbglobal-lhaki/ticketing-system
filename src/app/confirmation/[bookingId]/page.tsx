@@ -16,6 +16,8 @@ import {
   formatSpecialAssistance,
   hasSpecialAssistance,
 } from "@/lib/booking/specialAssistance";
+import { formatMeal } from "@/lib/booking/meals";
+import { extraBaggageText } from "@/lib/booking/extraBaggage";
 
 // Re-emailing the invoice generates a PDF attachment via headless Chromium,
 // which can take longer than the platform default.
@@ -85,6 +87,7 @@ export default async function ConfirmationPage({
     booking.passengers.reduce((sum, p) => sum + (p.seatFeeCents || 0), 0) ||
     invoice?.otherChargesCents ||
     0;
+  const extraBaggageCents = invoice?.extraBaggageCents || 0;
   const cardServiceFeeCents =
     booking.paymentMethod === "card" ? booking.serviceFeeCents || 0 : 0;
   const cardGstCents =
@@ -94,12 +97,22 @@ export default async function ConfirmationPage({
           booking.amountPaidCents -
             fareOnlyCents -
             seatFeeCents -
+            extraBaggageCents -
             cardServiceFeeCents,
         )
       : 0;
   const seatedPassengers = booking.passengers.filter(
     (p) => p.allocatesSeat && (p.seatOutbound || p.seatReturn),
   );
+  const passengerExtras = booking.passengers
+    .map((p) => ({
+      id: p.id,
+      name: p.fullName,
+      meal: formatMeal(p),
+      baggage: extraBaggageText(p),
+    }))
+    .filter((p) => p.meal || p.baggage);
+  const manageHref = withAccessToken(`/manage-booking/${booking.id}`, token);
   const hasInfant = partyHasInfant(
     booking.passengers,
     booking.quote?.infantCount,
@@ -237,10 +250,30 @@ export default async function ConfirmationPage({
                 {formatSpecialAssistance(booking.specialAssistance)}
               </p>
             ) : null}
+            {passengerExtras.length > 0 ? (
+              <div>
+                <p className="text-muted">Meals and extra baggage</p>
+                <ul className="mt-1 space-y-1">
+                  {passengerExtras.map((p) => (
+                    <li key={p.id}>
+                      <span className="font-medium text-foreground">{p.name}</span>
+                      {p.meal ? ` · ${p.meal}` : ""}
+                      {p.baggage ? ` · Extra baggage ${p.baggage}` : ""}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
             {seatFeeCents > 0 ? (
               <p>
                 <span className="text-muted">Seat selection</span>{" "}
                 {formatAud(seatFeeCents)}
+              </p>
+            ) : null}
+            {extraBaggageCents > 0 ? (
+              <p>
+                <span className="text-muted">Extra baggage</span>{" "}
+                {formatAud(extraBaggageCents)}
               </p>
             ) : null}
             {cardServiceFeeCents > 0 || cardGstCents > 0 ? (
@@ -455,9 +488,16 @@ export default async function ConfirmationPage({
             </div>
           )}
 
-          <Link href="/" className="btn-cta mt-8 px-5 py-3 text-sm">
-            Search again
-          </Link>
+          <div className="mt-8 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+            {booking.status === "confirmed" ? (
+              <Link href={manageHref} className="btn-secondary min-h-11 px-5 py-3 text-sm">
+                Manage booking · add extra baggage
+              </Link>
+            ) : null}
+            <Link href="/" className="btn-cta px-5 py-3 text-sm">
+              Search again
+            </Link>
+          </div>
         </div>
       </div>
     </main>

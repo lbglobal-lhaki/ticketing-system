@@ -11,6 +11,7 @@ type BankCheckoutFormProps = {
   maxSeats: number;
   partyFareCents: number;
   seatFeeCents?: number;
+  extraBaggageCents?: number;
   gstCents: number;
   paymentProofEmail: string;
   initialPassenger: {
@@ -36,6 +37,7 @@ export function BankCheckoutForm({
   maxSeats,
   partyFareCents,
   seatFeeCents = 0,
+  extraBaggageCents = 0,
   gstCents,
   paymentProofEmail,
   initialPassenger,
@@ -50,7 +52,7 @@ export function BankCheckoutForm({
     Math.max(1, initialPassenger.seatsBooked ?? 1),
     Math.min(9, Math.max(1, maxSeats || initialPassenger.seatsBooked || 1)),
   );
-  const totalCents = partyFareCents + seatFeeCents + gstCents;
+  const totalCents = partyFareCents + seatFeeCents + extraBaggageCents + gstCents;
 
   return (
     <form action={action} className="space-y-8">
@@ -141,6 +143,12 @@ export function BankCheckoutForm({
               <span className="font-medium">{formatAud(seatFeeCents)}</span>
             </div>
           ) : null}
+          {extraBaggageCents > 0 ? (
+            <div className="flex justify-between gap-4">
+              <span className="text-muted">Extra baggage</span>
+              <span className="font-medium">{formatAud(extraBaggageCents)}</span>
+            </div>
+          ) : null}
           {gstCents > 0 ? (
             <div className="flex justify-between gap-4">
               <span className="text-muted">GST (10%)</span>
@@ -158,7 +166,8 @@ export function BankCheckoutForm({
           {gstCents > 0 ? (
             <p className="text-xs text-muted">
               GST (10%) is added on this fare
-              {seatFeeCents > 0 ? " and seat extras" : ""}. Promotional Saver
+              {seatFeeCents > 0 ? ", seat extras" : ""}
+              {extraBaggageCents > 0 ? ", extra baggage" : ""}. Promotional Saver
               fares stay at the advertised amount.
             </p>
           ) : (

@@ -10,6 +10,7 @@ export function SiteHeader({ cartCount = 0 }: { cartCount?: number }) {
   const onCart = pathname === "/cart";
   const onCargo = pathname === "/cargo" || pathname.startsWith("/cargo/");
   const onAdmin = pathname.startsWith("/admin");
+  const onManage = pathname.startsWith("/manage-booking");
   const adminHref = onAdmin
     ? `/admin?${(() => {
         const params = new URLSearchParams(searchParams.toString());
@@ -52,6 +53,16 @@ export function SiteHeader({ cartCount = 0 }: { cartCount?: number }) {
             }`}
           >
             Cargo
+          </Link>
+          <Link
+            href="/manage-booking"
+            className={`hidden min-h-11 items-center rounded-full px-3 text-sm font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 sm:inline-flex ${
+              onManage
+                ? "bg-[linear-gradient(135deg,rgba(37,99,235,0.12),rgba(220,38,38,0.08))] font-semibold text-accent"
+                : "text-muted hover:text-foreground"
+            }`}
+          >
+            Manage booking
           </Link>
           <Link
             href={adminHref}

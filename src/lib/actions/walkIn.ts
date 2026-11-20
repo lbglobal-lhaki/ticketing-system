@@ -1273,6 +1273,7 @@ export async function updateBookingAction(
             select: {
               id: true,
               passengerType: true,
+              extraBaggageCents: true,
               priceCents: true,
               seatOutbound: true,
               seatReturn: true,
@@ -1293,7 +1294,14 @@ export async function updateBookingAction(
       if (sectors) {
         assertChildInfantAges(companions.all, sectors.departureAt);
       }
-      const extraBaggageCents = extraBaggageCentsForBags(data.extraBaggageKg);
+      // The edit form only sets the walk-in bag count. Baggage the customer
+      // bought online lives on the passengers and must survive the edit.
+      const onlineBaggageCents = booking.passengers.reduce(
+        (sum, p) => sum + (p.extraBaggageCents || 0),
+        0,
+      );
+      const extraBaggageCents =
+        extraBaggageCentsForBags(data.extraBaggageKg) + onlineBaggageCents;
       const previousBaggageCents =
         booking.invoice?.extraBaggageCents ??
         extraBaggageCentsForBags(booking.extraBaggageKg);

@@ -11,6 +11,7 @@ export type AdminTab =
   | "form"
   | "bookings"
   | "cancellations"
+  | "passengers"
   | "invoices"
   | "cargo"
   | "settings"
@@ -19,6 +20,7 @@ export type AdminTab =
 export const SUB_ADMIN_TABS: readonly AdminTab[] = [
   "bookings",
   "cancellations",
+  "passengers",
   "invoices",
   "cargo",
   "deleted",
@@ -30,6 +32,7 @@ const ALL_TABS: readonly AdminTab[] = [
   "form",
   "bookings",
   "cancellations",
+  "passengers",
   "invoices",
   "cargo",
   "settings",

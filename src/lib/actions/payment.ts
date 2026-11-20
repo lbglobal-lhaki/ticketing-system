@@ -16,6 +16,7 @@ import {
 import { fulfillCardPayment } from "@/lib/payments/fulfillCardPayment";
 import { isStripeConfigured } from "@/lib/payments/stripe";
 import { getSessionId } from "@/lib/session";
+import { notifyStaffOfOnlineBooking } from "@/lib/email/staffAlerts";
 import { bookingSchema } from "@/lib/validation";
 import { z } from "zod";
 
@@ -84,6 +85,10 @@ export async function payWithCardAction(input: {
         }
       });
     }
+    // Idempotent (claims Booking.staffNotifiedAt), so it is safe to queue
+    // even when the webhook fulfilled this payment first.
+    const alertBookingId = result.booking.id;
+    after(() => notifyStaffOfOnlineBooking(alertBookingId));
 
     redirect(
       withAccessToken(
@@ -151,6 +156,7 @@ export async function payWithBankTransferAction(
     }
 
     const bookingId = result.booking.id;
+    after(() => notifyStaffOfOnlineBooking(bookingId));
     after(async () => {
       try {
         const mail = await sendBankTransferBundle(bookingId);

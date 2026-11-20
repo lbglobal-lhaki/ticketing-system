@@ -12,6 +12,8 @@ import {
   type TravellerDraft,
 } from "@/lib/booking/passengers";
 import { specialAssistanceToJson } from "@/lib/booking/specialAssistance";
+import { NO_EXTRA_BAGGAGE, pickFromOption } from "@/lib/booking/extraBaggage";
+import { listSellableExtraBaggageOptions } from "@/lib/booking/extraBaggage.server";
 import { prisma } from "@/lib/db";
 import {
   failFromUnknown,
@@ -90,18 +92,26 @@ export async function savePassengerDetailsAction(
     if (!parsedTravellers.ok) {
       return formFail(parsedTravellers.error, parsedTravellers.fieldErrors);
     }
+    // Price extra baggage from the live admin options — never from the form.
+    const baggageOptions = await listSellableExtraBaggageOptions();
     const travellers = parsedTravellers.travellers.map((t, i) => {
       const prev = Array.isArray(quote.travellersDraft)
         ? (quote.travellersDraft as TravellerDraft[])[i]
         : undefined;
+      const priced: TravellerDraft = {
+        ...t,
+        ...(t.passengerType === "infant"
+          ? NO_EXTRA_BAGGAGE
+          : pickFromOption(t.extraBaggageOptionId ?? "", baggageOptions)),
+      };
       if (prev && prev.passengerType === t.passengerType) {
         return {
-          ...t,
+          ...priced,
           seatOutbound: prev.seatOutbound,
           seatReturn: prev.seatReturn,
         };
       }
-      return t;
+      return priced;
     });
     const primary = travellers[0]!;
 

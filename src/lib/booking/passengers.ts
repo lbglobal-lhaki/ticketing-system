@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { FieldErrors } from "@/lib/forms/formAction";
+import { EMPTY_MEAL, normaliseMeal } from "@/lib/booking/meals";
 
 export const PASSENGER_TYPES = ["adult", "child", "infant"] as const;
 export type PassengerType = (typeof PASSENGER_TYPES)[number];
@@ -91,6 +92,18 @@ export type TravellerDraft = {
   /** A320neo seat ids, e.g. 12A. Infants leave these empty. */
   seatOutbound?: string;
   seatReturn?: string;
+  /** Meal preference (see lib/booking/meals.ts). Infants are not asked. */
+  mealPreference?: string;
+  mealAllergies?: string;
+  mealNote?: string;
+  /**
+   * Extra baggage picked at checkout, snapshotted from the admin option when
+   * the passenger step is saved (see lib/booking/extraBaggage.ts).
+   */
+  extraBaggageOptionId?: string;
+  extraBaggageKg?: number;
+  extraBaggageLabel?: string;
+  extraBaggageUnitCents?: number;
 };
 
 export function travellerDisplayName(t: {
@@ -538,6 +551,15 @@ export function parseOnlineTravellersDraftResult(
       }
     }
 
+    const seated = expectedType !== "infant";
+    const meal = seated
+      ? normaliseMeal({
+          mealPreference: formData.get(`mealPreference_${i}`),
+          mealAllergies: formData.get(`mealAllergies_${i}`),
+          mealNote: formData.get(`mealNote_${i}`),
+        })
+      : EMPTY_MEAL;
+
     out.push({
       passengerType: parsed.data.passengerType,
       title: parsed.data.title,
@@ -548,6 +570,11 @@ export function parseOnlineTravellersDraftResult(
       dateOfBirth,
       email: parsed.data.email || "",
       phone: parsed.data.phone || "",
+      ...meal,
+      // Raw id only — the action resolves it against live, admin-set prices.
+      extraBaggageOptionId: seated
+        ? String(formData.get(`extraBaggageOptionId_${i}`) ?? "").trim()
+        : "",
     });
   }
 

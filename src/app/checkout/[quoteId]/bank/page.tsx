@@ -6,6 +6,7 @@ import {
   QuoteBlockedMessage,
   QuoteSummaryCard,
 } from "@/components/checkout/CheckoutShell";
+import { quoteExtraBaggageCents } from "@/lib/booking/extraBaggage";
 import { quotePartyFareCents } from "@/lib/booking/passengers";
 import { getCheckoutQuoteState } from "@/lib/checkout/loadQuote";
 import { passengerDraftFromQuote } from "@/lib/checkout/passengerDraft";
@@ -65,8 +66,9 @@ export default async function BankCheckoutPage({
   const brand = getBrand();
   const partyFareCents = quotePartyFareCents(state.quote);
   const seatFeeCents = quoteSeatFeeFromQuote(state.quote, state.seatRates);
+  const extraBaggageCents = quoteExtraBaggageCents(state.quote);
   const gstCents = exclusiveGstCents(
-    partyFareCents + seatFeeCents,
+    partyFareCents + seatFeeCents + extraBaggageCents,
     exclusiveGstAppliesToFare(state.quote),
   );
 
@@ -88,6 +90,7 @@ export default async function BankCheckoutPage({
               maxSeats={state.maxSeats}
               partyFareCents={partyFareCents}
               seatFeeCents={seatFeeCents}
+              extraBaggageCents={extraBaggageCents}
               gstCents={gstCents}
               paymentProofEmail={brand.paymentProofEmail}
               initialPassenger={draft}

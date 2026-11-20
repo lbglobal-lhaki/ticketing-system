@@ -95,6 +95,10 @@ export const CARGO_PAYMENT_METHODS = [
 ] as const;
 
 export const CARGO_DESCRIPTION_MAX = 600;
+/** Rejects placeholder input like "-" or "." that slips past a plain required check. */
+export const CARGO_DESCRIPTION_MIN = 3;
+export const CARGO_DESCRIPTION_REQUIRED_MESSAGE =
+  "Please enter a description of your goods to continue.";
 
 const trimmed = (max: number) => z.string().trim().max(max);
 const required = (label: string, max: number) =>
@@ -120,7 +124,11 @@ export const cargoBookingSchema = z.object({
     .number({ message: "Enter the declared value" })
     .min(0, "Declared value cannot be negative")
     .max(1_000_000),
-  description: required("Cargo description", CARGO_DESCRIPTION_MAX),
+  description: z
+    .string({ message: CARGO_DESCRIPTION_REQUIRED_MESSAGE })
+    .trim()
+    .min(CARGO_DESCRIPTION_MIN, CARGO_DESCRIPTION_REQUIRED_MESSAGE)
+    .max(CARGO_DESCRIPTION_MAX),
   classification: z.array(z.string().trim()).default([]),
   packaging: trimmed(80),
   specialHandling: z.array(z.string().trim()).default([]),

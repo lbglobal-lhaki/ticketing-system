@@ -7,6 +7,7 @@ import {
   QuoteBlockedMessage,
   QuoteSummaryCard,
 } from "@/components/checkout/CheckoutShell";
+import { quoteExtraBaggageCents } from "@/lib/booking/extraBaggage";
 import { quotePartyFareCents } from "@/lib/booking/passengers";
 import { getCheckoutQuoteState } from "@/lib/checkout/loadQuote";
 import { passengerDraftFromQuote } from "@/lib/checkout/passengerDraft";
@@ -64,7 +65,8 @@ export default async function CardCheckoutPage({
     );
     const fareCents = quotePartyFareCents(state.quote);
     const seatFeeCents = quoteSeatFeeFromQuote(state.quote, state.seatRates);
-    const fee = calculateCardServiceFee(fareCents + seatFeeCents, {
+    const baggageCents = quoteExtraBaggageCents(state.quote);
+    const fee = calculateCardServiceFee(fareCents + seatFeeCents + baggageCents, {
       includeGst: exclusiveGstAppliesToFare(state.quote),
     });
     const sessionId = await getSessionId();
@@ -103,6 +105,7 @@ export default async function CardCheckoutPage({
 
   const partyFareCents = quotePartyFareCents(state.quote);
   const seatFeeCents = quoteSeatFeeFromQuote(state.quote, state.seatRates);
+  const extraBaggageCents = quoteExtraBaggageCents(state.quote);
 
   return (
     <CheckoutShell
@@ -122,6 +125,7 @@ export default async function CardCheckoutPage({
               maxSeats={state.maxSeats}
               partyFareCents={partyFareCents}
               seatFeeCents={seatFeeCents}
+              extraBaggageCents={extraBaggageCents}
               includeGst={exclusiveGstAppliesToFare(state.quote)}
               initialPassenger={draft}
               stripe={{

@@ -27,6 +27,15 @@ import { expireStaleHoldsForAdminLoad } from "@/lib/booking/expireHolds";
 import { prisma } from "@/lib/db";
 import { listCargoWeightOptionsAdmin } from "@/lib/cargo/weightOptions.server";
 import { getSiteSettings } from "@/lib/settings";
+import { listExtraBaggageOptionsAdmin } from "@/lib/booking/extraBaggage.server";
+import { extraBaggageText } from "@/lib/booking/extraBaggage";
+import { formatMeal } from "@/lib/booking/meals";
+import {
+  currentMonthKey,
+  listManifestMonths,
+  listManifestSectors,
+  loadPassengerManifest,
+} from "@/lib/booking/passengerManifest";
 import {
   countPendingSeatReviews,
   loadOverbookedFlights,
@@ -52,6 +61,7 @@ function parseTab(value?: string): AdminTab | undefined {
     value === "form" ||
     value === "bookings" ||
     value === "cancellations" ||
+    value === "passengers" ||
     value === "invoices" ||
     value === "cargo" ||
     value === "settings" ||
@@ -83,6 +93,8 @@ export default async function AdminPage({
     saved?: string;
     tab?: string;
     count?: string;
+    month?: string;
+    sector?: string;
   }>;
 }) {
   const params = await searchParams;
@@ -209,6 +221,9 @@ export default async function AdminPage({
     seatReviewQueue,
     overbookedFlights,
     seatReviewCount,
+    baggageOptions,
+    manifestMonths,
+    manifestSectors,
   ] = await Promise.all([
       prisma.flight.findMany({
         where: { deletedAt: null },
@@ -326,7 +341,21 @@ export default async function AdminPage({
         ? loadOverbookedFlights()
         : Promise.resolve([]),
       countPendingSeatReviews(),
+      requestedTab === "settings"
+        ? listExtraBaggageOptionsAdmin()
+        : Promise.resolve([]),
+      requestedTab === "passengers" ? listManifestMonths() : Promise.resolve([]),
+      requestedTab === "passengers" ? listManifestSectors() : Promise.resolve([]),
     ]);
+
+  // Default to this month and the first sector so the tab opens on a list.
+  const passengerManifest =
+    requestedTab === "passengers"
+      ? await loadPassengerManifest({
+          month: params.month ?? currentMonthKey(),
+          sector: params.sector ?? manifestSectors[0]?.key,
+        })
+      : null;
 
   const SAVED_MESSAGES: Record<string, string> = {
     added: "Flight added — customers can now see it.",
@@ -395,6 +424,8 @@ export default async function AdminPage({
       "Payment recorded. Confirmation is sent only when the invoice is paid in full.",
     "cargo-unpaid": "Cargo marked as unpaid.",
     "cargo-cancelled": "Cargo booking cancelled.",
+    "baggage-option-saved": "Extra baggage option saved. It is live in checkout and Manage booking.",
+    "baggage-option-deleted": "Extra baggage option removed. Passengers who bought it keep their baggage.",
     "cargo-reopened": "Cargo booking reopened.",
     "deleted-record-purged":
       "Entry purged permanently — freed from the database.",
@@ -544,6 +575,8 @@ export default async function AdminPage({
                 dateOfBirth: p.dateOfBirth?.toISOString() ?? null,
                 priceCents: p.priceCents,
                 allocatesSeat: p.allocatesSeat,
+                meal: formatMeal(p),
+                extraBaggage: extraBaggageText(p),
               })),
               flight: {
                 flightNumber: b.flight.flightNumber,
@@ -627,6 +660,10 @@ export default async function AdminPage({
             seatReviewQueue={seatReviewQueue}
             overbookedFlights={overbookedFlights}
             seatReviewCount={seatReviewCount}
+            baggageOptions={baggageOptions}
+            passengerManifest={passengerManifest}
+            manifestMonths={manifestMonths}
+            manifestSectors={manifestSectors}
             deletedRecords={deletedRecords.map((row) => ({
               id: row.id,
               entityType: row.entityType,

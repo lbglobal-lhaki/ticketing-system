@@ -26,6 +26,16 @@ import { SubmitButton } from "@/components/SubmitButton";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { SpecialAssistanceFields } from "@/components/SpecialAssistanceFields";
 import { CUSTOMER_SEAT_SELECTION_ENABLED } from "@/lib/seats/customerSeatSelection";
+import {
+  MEAL_ALLERGIES_MAX,
+  MEAL_NOTE_MAX,
+  MEAL_PREFERENCES,
+} from "@/lib/booking/meals";
+import {
+  flightsOnTrip,
+  sellableOptions,
+  type ExtraBaggageOptionRow,
+} from "@/lib/booking/extraBaggage";
 
 const fieldClass =
   "mt-1.5 w-full rounded-lg border border-line bg-white px-3.5 py-3 text-sm text-foreground outline-none transition focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/35";
@@ -51,6 +61,10 @@ type PassengerDetailsFormProps = {
   };
   initialTravellers?: TravellerDraft[];
   initialSpecialAssistance?: unknown;
+  /** Admin-priced extra baggage options (per passenger, per flight). */
+  baggageOptions?: ExtraBaggageOptionRow[];
+  /** Round trip charges extra baggage once per flight. */
+  roundTrip?: boolean;
   /** Outbound departure — child/infant age is calculated on this date. */
   ageOnIso?: string;
   error?: string | null;
@@ -74,6 +88,10 @@ function emptyDraft(type: PassengerType): DraftRow {
     email: "",
     phone: "",
     dateOfBirth: "",
+    mealPreference: "",
+    mealAllergies: "",
+    mealNote: "",
+    extraBaggageOptionId: "",
   };
 }
 
@@ -113,6 +131,10 @@ function seedRows(
             email: src.email || "",
             phone: src.phone || "",
             dateOfBirth: src.dateOfBirth || "",
+            mealPreference: src.mealPreference || "",
+            mealAllergies: src.mealAllergies || "",
+            mealNote: src.mealNote || "",
+            extraBaggageOptionId: src.extraBaggageOptionId || "",
           }
         : emptyDraft(type),
     );
@@ -140,9 +162,13 @@ export function PassengerDetailsForm({
   initial,
   initialTravellers,
   initialSpecialAssistance,
+  baggageOptions = [],
+  roundTrip = false,
   ageOnIso,
   error: errorProp,
 }: PassengerDetailsFormProps) {
+  const bagOptions = useMemo(() => sellableOptions(baggageOptions), [baggageOptions]);
+  const flights = flightsOnTrip(roundTrip);
   const sticky = useStickyAction(savePassengerDetailsAction);
   const fieldErrors = sticky.fieldErrors;
   const error = sticky.formError ?? errorProp;
@@ -172,7 +198,7 @@ export function PassengerDetailsForm({
   const seated = adults + childrenN;
   const canAddSeated = seated < seatCap;
 
-  const totalCents = useMemo(
+  const fareTotalCents = useMemo(
     () =>
       partyFareCents({
         adultUnitFareCents: unit,
@@ -182,6 +208,16 @@ export function PassengerDetailsForm({
       }),
     [unit, adults, childrenN, infantsN],
   );
+  // Preview only. The server re-prices every pick from the live options.
+  const baggageCents = useMemo(
+    () =>
+      [...adultRows, ...childRows].reduce((sum, r) => {
+        const o = bagOptions.find((b) => b.id === r.extraBaggageOptionId);
+        return sum + (o ? o.priceCents * flights : 0);
+      }, 0),
+    [adultRows, childRows, bagOptions, flights],
+  );
+  const totalCents = fareTotalCents + baggageCents;
 
   const allRows = useMemo(() => {
     const list: Array<{ row: DraftRow; index: number; isPrimary: boolean }> =
@@ -314,6 +350,11 @@ export function PassengerDetailsForm({
             <p className="font-[family-name:var(--font-syne)] text-2xl font-bold tracking-tight text-accent-deep">
               {formatAud(totalCents)}
             </p>
+            {baggageCents > 0 ? (
+              <p className="text-xs text-muted">
+                Includes {formatAud(baggageCents)} extra baggage
+              </p>
+            ) : null}
           </div>
         </div>
 
@@ -358,6 +399,8 @@ export function PassengerDetailsForm({
           onRemove={() => removeRow(row.passengerType, row.key)}
           ageOnIso={ageOnIso}
           fieldErrors={fieldErrors}
+          bagOptions={bagOptions}
+          flights={flights}
         />
       ))}
 
@@ -512,6 +555,8 @@ function TravellerCard({
   onRemove,
   ageOnIso,
   fieldErrors = {},
+  bagOptions,
+  flights,
 }: {
   index: number;
   row: DraftRow;
@@ -522,6 +567,8 @@ function TravellerCard({
   onRemove: () => void;
   ageOnIso?: string;
   fieldErrors?: Record<string, string>;
+  bagOptions: ExtraBaggageOptionRow[];
+  flights: number;
 }) {
   const [open, setOpen] = useState(true);
   const [noSplitName, setNoSplitName] = useState(row.lastName === "—");
@@ -758,6 +805,20 @@ function TravellerCard({
           </div>
         </div>
 
+        {row.passengerType !== "infant" ? (
+          <MealFieldsGroup index={i} row={row} onChange={onChange} />
+        ) : null}
+
+        {row.passengerType !== "infant" && bagOptions.length > 0 ? (
+          <ExtraBaggageFieldGroup
+            index={i}
+            row={row}
+            options={bagOptions}
+            flights={flights}
+            onChange={onChange}
+          />
+        ) : null}
+
         {isPrimary ? (
           <div>
             <h2 className="font-[family-name:var(--font-syne)] text-lg font-bold text-accent-deep">
@@ -809,5 +870,137 @@ function TravellerCard({
         )}
       </div>
     </section>
+  );
+}
+
+function MealFieldsGroup({
+  index: i,
+  row,
+  onChange,
+}: {
+  index: number;
+  row: DraftRow;
+  onChange: (patch: Partial<TravellerDraft>) => void;
+}) {
+  const legendId = `meal-legend-${i}`;
+  return (
+    <fieldset aria-labelledby={legendId}>
+      <h2
+        id={legendId}
+        className="font-[family-name:var(--font-syne)] text-lg font-bold text-accent-deep"
+      >
+        Meal Preference
+      </h2>
+      <p className="mt-1 text-sm text-muted">
+        Optional. Tell us what this passenger would like to eat on board.
+      </p>
+      <div className="mt-4 flex flex-wrap gap-2" role="radiogroup" aria-labelledby={legendId}>
+        {[{ value: "", label: "No preference" }, ...MEAL_PREFERENCES].map((m) => {
+          const checked = (row.mealPreference || "") === m.value;
+          return (
+            <label
+              key={m.value || "none"}
+              className={`inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-full border px-4 text-sm font-medium transition focus-within:ring-2 focus-within:ring-accent focus-within:ring-offset-2 ${
+                checked
+                  ? "border-accent bg-accent/10 text-accent-deep"
+                  : "border-line bg-white text-foreground hover:border-accent/50"
+              }`}
+            >
+              <input
+                type="radio"
+                name={`mealPreference_${i}`}
+                value={m.value}
+                checked={checked}
+                onChange={() => onChange({ mealPreference: m.value })}
+                className="sr-only"
+              />
+              {m.label}
+            </label>
+          );
+        })}
+      </div>
+      <div className="mt-4 grid gap-4 sm:grid-cols-2">
+        <label className="block text-sm">
+          <span className="font-medium text-foreground">Allergies or dietary needs</span>
+          <input
+            name={`mealAllergies_${i}`}
+            value={row.mealAllergies || ""}
+            maxLength={MEAL_ALLERGIES_MAX}
+            onChange={(e) => onChange({ mealAllergies: e.target.value })}
+            className={fieldClass}
+            placeholder="e.g. Peanuts, gluten, dairy"
+          />
+        </label>
+        <label className="block text-sm">
+          <span className="font-medium text-foreground">Meal note</span>
+          <input
+            name={`mealNote_${i}`}
+            value={row.mealNote || ""}
+            maxLength={MEAL_NOTE_MAX}
+            onChange={(e) => onChange({ mealNote: e.target.value })}
+            className={fieldClass}
+            placeholder="e.g. No beef, mild spice"
+          />
+        </label>
+      </div>
+    </fieldset>
+  );
+}
+
+function ExtraBaggageFieldGroup({
+  index: i,
+  row,
+  options,
+  flights,
+  onChange,
+}: {
+  index: number;
+  row: DraftRow;
+  options: ExtraBaggageOptionRow[];
+  flights: number;
+  onChange: (patch: Partial<TravellerDraft>) => void;
+}) {
+  const selectId = `extra-baggage-${i}`;
+  const hintId = `extra-baggage-hint-${i}`;
+  const selected = options.find((o) => o.id === row.extraBaggageOptionId);
+  return (
+    <div>
+      <h2 className="font-[family-name:var(--font-syne)] text-lg font-bold text-accent-deep">
+        Extra Baggage
+      </h2>
+      <p id={hintId} className="mt-1 text-sm text-muted">
+        Optional. Add checked baggage on top of the fare allowance. Prices are
+        per passenger, per flight
+        {flights > 1 ? ", so this round trip is charged for both flights" : ""}.
+        You can also add baggage later from Manage booking.
+      </p>
+      <label htmlFor={selectId} className="mt-4 block text-sm">
+        <span className="font-medium text-foreground">Extra baggage allowance</span>
+        <select
+          id={selectId}
+          name={`extraBaggageOptionId_${i}`}
+          value={row.extraBaggageOptionId || ""}
+          aria-describedby={hintId}
+          onChange={(e) => onChange({ extraBaggageOptionId: e.target.value })}
+          className={fieldClass}
+        >
+          <option value="">No extra baggage</option>
+          {options.map((o) => (
+            <option key={o.id} value={o.id}>
+              {o.label} ({formatAud(o.priceCents)} per flight)
+            </option>
+          ))}
+        </select>
+      </label>
+      {selected ? (
+        <p className="mt-2 text-sm text-foreground">
+          {selected.label} for this passenger:{" "}
+          <span className="font-semibold">
+            {formatAud(selected.priceCents * flights)}
+          </span>
+          {flights > 1 ? ` (${formatAud(selected.priceCents)} × ${flights} flights)` : ""}
+        </p>
+      ) : null}
+    </div>
   );
 }

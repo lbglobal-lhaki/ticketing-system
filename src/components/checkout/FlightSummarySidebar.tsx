@@ -28,6 +28,7 @@ import {
   seatedTravellers,
   travellersFromDraft,
 } from "@/lib/seats/selection";
+import { quoteExtraBaggageCents } from "@/lib/booking/extraBaggage";
 
 type FlightSummarySidebarProps = {
   state: CheckoutQuoteState;
@@ -56,9 +57,13 @@ export function FlightSummarySidebar({
   const infants = isParty ? Math.max(0, quote.infantCount || 0) : 0;
   const totalCents = quotePartyFareCents(quote);
   const seatFeeCents = quoteSeatFeeFromQuote(quote, state.seatRates);
+  const extraBaggageCents = quoteExtraBaggageCents(quote);
   const includeGst = exclusiveGstAppliesToFare(quote);
-  const gstCents = exclusiveGstCents(totalCents + seatFeeCents, includeGst);
-  const dueCents = totalCents + seatFeeCents + gstCents;
+  const gstCents = exclusiveGstCents(
+    totalCents + seatFeeCents + extraBaggageCents,
+    includeGst,
+  );
+  const dueCents = totalCents + seatFeeCents + extraBaggageCents + gstCents;
   const draft = travellersFromDraft(quote.travellersDraft);
   const seatLabel = seatAssignmentLabel(draft, isRound);
 
@@ -162,6 +167,12 @@ export function FlightSummarySidebar({
           <div className="flex justify-between gap-4">
             <span className="text-muted">Seats</span>
             <span className="font-medium">{seatLabel || "Selected"}</span>
+          </div>
+        ) : null}
+        {extraBaggageCents > 0 ? (
+          <div className="flex justify-between gap-4">
+            <span className="text-muted">Extra baggage</span>
+            <span className="font-medium">{formatAud(extraBaggageCents)}</span>
           </div>
         ) : null}
         <div className="flex justify-between gap-4">

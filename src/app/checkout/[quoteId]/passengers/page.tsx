@@ -8,6 +8,7 @@ import {
   type TravellerDraft,
 } from "@/lib/booking/passengers";
 import { getCheckoutQuoteState } from "@/lib/checkout/loadQuote";
+import { listSellableExtraBaggageOptions } from "@/lib/booking/extraBaggage.server";
 
 export default async function PassengerDetailsPage({
   params,
@@ -18,7 +19,10 @@ export default async function PassengerDetailsPage({
 }) {
   const { quoteId } = await params;
   const { error } = await searchParams;
-  const state = await getCheckoutQuoteState(quoteId);
+  const [state, baggageOptions] = await Promise.all([
+    getCheckoutQuoteState(quoteId),
+    listSellableExtraBaggageOptions(),
+  ]);
   if (!state) notFound();
 
   const q = state.quote;
@@ -66,6 +70,8 @@ export default async function PassengerDetailsPage({
                 error={error ? decodeURIComponent(error) : null}
                 initialTravellers={draftList}
                 initialSpecialAssistance={q.specialAssistance}
+                baggageOptions={baggageOptions}
+                roundTrip={state.isRound}
                 ageOnIso={formatDateOfBirth(q.flight.departureAt)}
                 initial={{
                   title: q.passengerTitle || undefined,

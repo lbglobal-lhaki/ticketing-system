@@ -309,6 +309,7 @@ async function persistInvoiceDocument(formData: FormData) {
               passportNumber: true,
               nationality: true,
               passengerType: true,
+              extraBaggageCents: true,
               ticketNumber: true,
             },
           },
@@ -341,7 +342,13 @@ async function persistInvoiceDocument(formData: FormData) {
     Number.isFinite(extraBaggageKgRaw) && extraBaggageKgRaw >= 0
       ? Math.min(20, Math.floor(extraBaggageKgRaw))
       : existing.booking.extraBaggageKg;
-  const extraBaggageCents = extraBaggageCentsForBags(extraBaggageKg);
+  // The form edits the walk-in bag count only; keep baggage bought online.
+  const onlineBaggageCents = existing.booking.passengers.reduce(
+    (sum, p) => sum + (p.extraBaggageCents || 0),
+    0,
+  );
+  const extraBaggageCents =
+    extraBaggageCentsForBags(extraBaggageKg) + onlineBaggageCents;
   const travelInsuranceCents = moneyAud(formData.get("travelInsuranceAud"));
   const otherChargesCents = moneyAud(formData.get("otherChargesAud"));
   const serviceFeeCents = moneyAud(formData.get("serviceFeeAud"));
