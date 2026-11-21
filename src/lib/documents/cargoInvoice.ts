@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "fs";
 import path from "path";
 import { getBrand } from "@/lib/branding";
 import { CARGO_Q } from "@/lib/cargo/bookingForm";
+import { parseGoodsLines } from "@/lib/cargo/goodsLines";
 import { formatKg } from "@/lib/cargo/capacity";
 import { cargoBtnSnapshot, cargoMoneySnapshot } from "@/lib/cargo/gst";
 import { formatDualCargoPrice } from "@/lib/pricing";
@@ -423,9 +424,34 @@ export function renderCargoInvoiceHtml(
       </section>`
     : "";
 
-  const blankLines = Array.from({ length: 15 }, () => "<tr><td colspan=\"4\"></td></tr>").join(
-    "",
-  );
+  // One table row per declared item. A single item keeps the package count
+  // and declared value on its own row; several items get a total row.
+  const parsedGoods = parseGoodsLines(description);
+  const goodsLines = parsedGoods.length > 0 ? parsedGoods : [{ description, qty: "" }];
+  const single = goodsLines.length === 1;
+  const goodsRows = goodsLines
+    .map(
+      (line, i) => `<tr class="fill">
+            <td>${i + 1}</td>
+            <td>${esc(line.description)}</td>
+            <td>${esc(line.qty || (single ? pieces : ""))}</td>
+            <td>${single ? esc(declaredValue) : ""}</td>
+          </tr>`,
+    )
+    .join("");
+  const totalRow = single
+    ? ""
+    : `<tr class="fill total">
+            <td></td>
+            <td><strong>Total</strong>${pieces ? ` (${esc(pieces)} package${pieces === "1" ? "" : "s"})` : ""}</td>
+            <td></td>
+            <td><strong>${esc(declaredValue)}</strong></td>
+          </tr>`;
+  const usedRows = goodsLines.length + (single ? 0 : 1);
+  const blankLines = Array.from(
+    { length: Math.max(0, 16 - usedRows) },
+    () => "<tr><td colspan=\"4\"></td></tr>",
+  ).join("");
   const goodsPage =
     layout === "standalone"
       ? `<article class="sheet sheet-2">
@@ -442,12 +468,8 @@ export function renderCargoInvoiceHtml(
           </tr>
         </thead>
         <tbody>
-          <tr class="fill">
-            <td>1</td>
-            <td>${esc(description)}</td>
-            <td>${esc(pieces)}</td>
-            <td>${esc(declaredValue)}</td>
-          </tr>
+          ${goodsRows}
+          ${totalRow}
           ${blankLines}
         </tbody>
       </table>
@@ -585,7 +607,12 @@ export function renderCargoInvoiceHtml(
     table.goods th.qty { width: 16%; }
     table.goods th.val { width: 24%; }
     table.goods td { height: 9.2mm; border-bottom: 1px solid #222; padding: 0 8px; vertical-align: middle; }
-    table.goods tr.fill td { height: 11mm; font-size: 12px; }
+    table.goods tr.fill td { height: 11mm; font-size: 12px; padding-top: 5px; padding-bottom: 5px; }
+    table.goods tr.total td { border-top: 1.5px solid #111; }
+    /* Long item lists must flow onto more pages, not be clipped. */
+    .sheet-2 { overflow: visible; padding-bottom: 26mm; }
+    table.goods thead { display: table-header-group; }
+    table.goods tr { break-inside: avoid; page-break-inside: avoid; }
     .foot {
       position: absolute; left: 13mm; right: 13mm; bottom: 9mm;
     }

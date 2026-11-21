@@ -114,6 +114,9 @@ export async function loadBookingDocumentData(
       allocatesSeat: p.allocatesSeat,
       seatOutbound: p.seatOutbound,
       seatReturn: p.seatReturn,
+      extraBaggageKg: p.extraBaggageKg,
+      extraBaggageLabel: p.extraBaggageLabel,
+      extraBaggageCents: p.extraBaggageCents,
     })),
     quote: quote
       ? {

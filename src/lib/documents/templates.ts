@@ -22,6 +22,11 @@ export type BookingDocumentPassenger = {
   allocatesSeat?: boolean;
   seatOutbound?: string | null;
   seatReturn?: string | null;
+  /** Extra baggage bought online (see lib/booking/extraBaggage.ts). */
+  extraBaggageKg?: number;
+  extraBaggageLabel?: string | null;
+  /** What this passenger paid for it, across all flights (cents). */
+  extraBaggageCents?: number;
 };
 
 export type BookingDocumentData = {

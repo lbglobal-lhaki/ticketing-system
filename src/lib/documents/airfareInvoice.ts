@@ -197,13 +197,7 @@ export function renderAirfareInvoiceHtml(data: BookingDocumentData) {
     }
   }
   if (lines.extraBaggageCents > 0) {
-    const bagQty = Math.max(1, Math.floor(data.extraBaggageKg ?? 0));
-    itemRows.push({
-      name: "Extra Baggage",
-      qty: bagQty,
-      unitCents: Math.round(lines.extraBaggageCents / bagQty),
-      totalCents: lines.extraBaggageCents,
-    });
+    itemRows.push(...extraBaggageRows(lines.extraBaggageCents, travellers, data.extraBaggageKg));
   }
   if ((invoice.serviceFeeCents || 0) > 0) {
     itemRows.push({
@@ -674,4 +668,52 @@ export function renderAirfareInvoiceHtml(data: BookingDocumentData) {
   </div>
 </body>
 </html>`;
+}
+
+type BaggageRow = { name: string; qty: number; unitCents: number; totalCents: number };
+
+/**
+ * Invoice lines for the extra-baggage charge: one line per passenger who
+ * bought baggage online (with its size), plus one line for any bags the
+ * admin added at the counter (`Booking.extraBaggageKg` is a bag count there).
+ *
+ * The rows always add up to `totalCents`. If an admin edited the invoice so
+ * the online purchases no longer fit inside it, fall back to a single line
+ * rather than print rows that disagree with the total.
+ */
+export function extraBaggageRows(
+  totalCents: number,
+  passengers: Array<{ fullName: string; extraBaggageLabel?: string | null; extraBaggageKg?: number; extraBaggageCents?: number }>,
+  counterBags: number | undefined,
+): BaggageRow[] {
+  const online = passengers.filter((p) => (p.extraBaggageCents ?? 0) > 0);
+  const onlineCents = online.reduce((s, p) => s + (p.extraBaggageCents ?? 0), 0);
+  const bags = Math.max(0, Math.floor(counterBags ?? 0));
+
+  if (online.length === 0 || onlineCents > totalCents) {
+    const qty = Math.max(1, bags);
+    return [{ name: "Extra Baggage", qty, unitCents: Math.round(totalCents / qty), totalCents }];
+  }
+
+  const rows: BaggageRow[] = online.map((p) => {
+    const size = p.extraBaggageLabel?.trim() || (p.extraBaggageKg ? `+${p.extraBaggageKg} kg` : "");
+    const cents = p.extraBaggageCents ?? 0;
+    return {
+      name: `Extra Baggage${size ? ` (${size})` : ""} — ${p.fullName}`,
+      qty: 1,
+      unitCents: cents,
+      totalCents: cents,
+    };
+  });
+  const counterCents = totalCents - onlineCents;
+  if (counterCents > 0) {
+    const qty = Math.max(1, bags);
+    rows.push({
+      name: "Extra Baggage (added at counter)",
+      qty,
+      unitCents: Math.round(counterCents / qty),
+      totalCents: counterCents,
+    });
+  }
+  return rows;
 }

@@ -94,7 +94,11 @@ export const CARGO_PAYMENT_METHODS = [
   "Cash on drop-off",
 ] as const;
 
-export const CARGO_DESCRIPTION_MAX = 600;
+/**
+ * No practical limit: customers must list every item. This ceiling only
+ * stops abusive multi-megabyte submissions.
+ */
+export const CARGO_DESCRIPTION_MAX = 20_000;
 /** Rejects placeholder input like "-" or "." that slips past a plain required check. */
 export const CARGO_DESCRIPTION_MIN = 3;
 export const CARGO_DESCRIPTION_REQUIRED_MESSAGE =

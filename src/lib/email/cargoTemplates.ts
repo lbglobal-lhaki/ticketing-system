@@ -15,7 +15,7 @@ function line(label: string, value: string) {
   if (!value.trim()) return "";
   return `<tr>
     <td style="padding:4px 0;color:#64748B;width:140px;vertical-align:top">${esc(label)}</td>
-    <td style="padding:4px 0;color:#0F172A">${esc(value)}</td>
+    <td style="padding:4px 0;color:#0F172A;white-space:pre-line">${esc(value)}</td>
   </tr>`;
 }
 

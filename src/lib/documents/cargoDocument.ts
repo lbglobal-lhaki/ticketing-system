@@ -83,7 +83,7 @@ function field(label: string, value: string, opts?: { wide?: boolean }) {
   const filled = value.trim() ? esc(value) : "&nbsp;";
   return `<div class="field${opts?.wide ? " wide" : ""}">
     <div class="label">${esc(label)}</div>
-    <div class="value">${filled}</div>
+    <div class="value"${opts?.wide ? ' style="white-space:pre-line"' : ""}>${filled}</div>
   </div>`;
 }
 

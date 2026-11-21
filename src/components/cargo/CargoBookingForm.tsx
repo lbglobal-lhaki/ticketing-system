@@ -533,12 +533,12 @@ export function CargoBookingForm({
           label="Description of goods"
           required
           error={err("description")}
-          hint={`List each item and its quantity. Up to ${CARGO_DESCRIPTION_MAX} characters.`}
+          hint="Put each item on its own line with its quantity. There is no length limit."
           wide
         >
           <textarea
             name="description"
-            rows={4}
+            rows={6}
             required
             minLength={CARGO_DESCRIPTION_MIN}
             maxLength={CARGO_DESCRIPTION_MAX}

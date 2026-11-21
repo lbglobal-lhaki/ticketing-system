@@ -20,6 +20,8 @@ import {
   CARGO_DESCRIPTION_REQUIRED_MESSAGE,
   cargoBookingSchema,
 } from "@/lib/cargo/bookingForm";
+import { parseGoodsLines } from "@/lib/cargo/goodsLines";
+import { extraBaggageRows } from "@/lib/documents/airfareInvoice";
 
 const opt = (over: Partial<ExtraBaggageOptionRow> = {}): ExtraBaggageOptionRow => ({
   id: "o10",
@@ -181,4 +183,66 @@ test("cargo description is required, with the client's wording", () => {
     assert.equal(issue?.message, CARGO_DESCRIPTION_REQUIRED_MESSAGE);
   }
   assert.equal(cargoBookingSchema.safeParse({ ...base, description: "T-shirt – 7 nos." }).success, true);
+});
+
+/* ------------------------------------------------- cargo goods lines */
+
+test("run-together cargo descriptions split into one row per item", () => {
+  assert.deepEqual(
+    parseGoodsLines("Beaten Maize-1 Chilli Powder-1 Buckwheat flour-1 Black Tea (Tea Leave)-1"),
+    [
+      { description: "Beaten Maize", qty: "1" },
+      { description: "Chilli Powder", qty: "1" },
+      { description: "Buckwheat flour", qty: "1" },
+      { description: "Black Tea (Tea Leave)", qty: "1" },
+    ],
+  );
+});
+
+test("line, comma and semicolon separated items keep their units", () => {
+  assert.deepEqual(parseGoodsLines("T-shirt – 7 nos.\nPackaged tea – 3 boxes"), [
+    { description: "T-shirt", qty: "7 nos." },
+    { description: "Packaged tea", qty: "3 boxes" },
+  ]);
+  assert.deepEqual(parseGoodsLines("Rice - 5 kg, Chilli powder - 2 packets; Cheese - 1kg").map((l) => l.qty), [
+    "5 kg",
+    "2 packets",
+    "1kg",
+  ]);
+});
+
+test("text without quantities is kept whole, never dropped", () => {
+  assert.deepEqual(parseGoodsLines("Clothes and shoes"), [{ description: "Clothes and shoes", qty: "" }]);
+  assert.deepEqual(parseGoodsLines("Shoes - 2 pairs Books"), [
+    { description: "Shoes", qty: "2 pairs" },
+    { description: "Books", qty: "" },
+  ]);
+  assert.deepEqual(parseGoodsLines("   "), []);
+});
+
+/* ------------------------------------------- airfare invoice baggage */
+
+test("invoice lists online baggage per passenger and keeps the total", () => {
+  const rows = extraBaggageRows(
+    22_000,
+    [
+      { fullName: "Pema", extraBaggageLabel: "+10 kg", extraBaggageCents: 12_000 },
+      { fullName: "Karma", extraBaggageKg: 5, extraBaggageCents: 6_000 },
+      { fullName: "Infant" },
+    ],
+    1,
+  );
+  assert.deepEqual(rows.map((r) => r.name), [
+    "Extra Baggage (+10 kg) — Pema",
+    "Extra Baggage (+5 kg) — Karma",
+    "Extra Baggage (added at counter)",
+  ]);
+  assert.equal(rows.reduce((s, r) => s + r.totalCents, 0), 22_000);
+});
+
+test("invoice falls back to one line when online purchases do not fit the total", () => {
+  assert.deepEqual(extraBaggageRows(12_000, [], 1).map((r) => r.name), ["Extra Baggage"]);
+  const rows = extraBaggageRows(5_000, [{ fullName: "Pema", extraBaggageCents: 12_000 }], 0);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]!.totalCents, 5_000);
 });

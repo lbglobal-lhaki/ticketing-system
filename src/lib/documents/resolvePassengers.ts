@@ -107,6 +107,9 @@ export function resolveDocumentPassengers(input: {
         allocatesSeat: allocatesSeat(type),
         seatOutbound: existing?.seatOutbound || d?.seatOutbound || "",
         seatReturn: existing?.seatReturn || d?.seatReturn || "",
+        extraBaggageKg: existing?.extraBaggageKg ?? 0,
+        extraBaggageLabel: existing?.extraBaggageLabel ?? "",
+        extraBaggageCents: existing?.extraBaggageCents ?? 0,
       });
     }
     passengers = rebuilt;
