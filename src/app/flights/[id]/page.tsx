@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { TripTypeFareSection } from "@/components/fares/TripTypeFareSection";
+import { getCompanionFareRates } from "@/lib/settings";
 import { getBrand } from "@/lib/branding";
 import { prisma } from "@/lib/db";
 import { fareProductsForCustomer } from "@/lib/fares/customerPrice";
@@ -64,7 +65,10 @@ export default async function FlightDetailPage({
   const cabinSeats = seatsByCabin(flight.fareReleases)[cabinClass];
   // Sold out is per cabin — a full business cabin must not hide economy seats.
   const soldOut = cabinSeats.remainingSeats < 1;
-  const allocations = await listTicketTypeBaggageAllocations();
+  const [allocations, companionFareRates] = await Promise.all([
+    listTicketTypeBaggageAllocations(),
+    getCompanionFareRates(),
+  ]);
   const products = fareProductsForCustomer({
     cabinClass,
     releases: flight.fareReleases,
@@ -153,6 +157,7 @@ export default async function FlightDetailPage({
             adults={adults}
             children={children}
             infants={infants}
+            companionFareRates={companionFareRates}
           />
         </div>
       </div>

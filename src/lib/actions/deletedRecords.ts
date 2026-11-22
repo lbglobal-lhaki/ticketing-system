@@ -1,5 +1,6 @@
 "use server";
 
+import { recordAudit } from "@/lib/audit/auditLog";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/adminAuth";
@@ -48,6 +49,7 @@ export async function purgeDeletedRecordAction(formData: FormData) {
   if (count === 0) deletedFail("Record(s) not found — already purged?");
 
   revalidatePath("/admin");
+  await recordAudit({ action: "deleted_record.purge", entityType: "deleted_record", formData: formData });
   redirect(
     `/admin?tab=deleted&saved=${count > 1 ? "deleted-records-purged" : "deleted-record-purged"}`,
   );

@@ -1,6 +1,8 @@
 import Link from "next/link";
 import {
   childFareCents,
+  companionRates,
+  formatRateBps,
   infantFareCents,
   quotePartyFareCents,
 } from "@/lib/booking/passengers";
@@ -56,6 +58,7 @@ export function FlightSummarySidebar({
   const children = isParty ? Math.max(0, quote.childCount || 0) : 0;
   const infants = isParty ? Math.max(0, quote.infantCount || 0) : 0;
   const totalCents = quotePartyFareCents(quote);
+  const rates = companionRates(quote);
   const seatFeeCents = quoteSeatFeeFromQuote(quote, state.seatRates);
   const extraBaggageCents = quoteExtraBaggageCents(quote);
   const includeGst = exclusiveGstAppliesToFare(quote);
@@ -131,20 +134,20 @@ export function FlightSummarySidebar({
             {children > 0 ? (
               <div className="flex justify-between gap-4">
                 <span className="text-muted">
-                  Child × {children} (75%)
+                  Child × {children} ({formatRateBps(rates.childRateBps)})
                 </span>
                 <span className="font-medium">
-                  {formatAud(childFareCents(unit) * children)}
+                  {formatAud(childFareCents(unit, rates) * children)}
                 </span>
               </div>
             ) : null}
             {infants > 0 ? (
               <div className="flex justify-between gap-4">
                 <span className="text-muted">
-                  Infant × {infants} (10%)
+                  Infant × {infants} ({formatRateBps(rates.infantRateBps)})
                 </span>
                 <span className="font-medium">
-                  {formatAud(infantFareCents(unit) * infants)}
+                  {formatAud(infantFareCents(unit, rates) * infants)}
                 </span>
               </div>
             ) : null}

@@ -25,6 +25,8 @@ import {
 } from "@/lib/analytics/systemAnalytics";
 import { expireStaleHoldsForAdminLoad } from "@/lib/booking/expireHolds";
 import { prisma } from "@/lib/db";
+import { recordAudit } from "@/lib/audit/auditLog";
+import { loadAuditLog } from "@/lib/audit/auditQuery";
 import { listCargoWeightOptionsAdmin } from "@/lib/cargo/weightOptions.server";
 import { getSiteSettings } from "@/lib/settings";
 import { listExtraBaggageOptionsAdmin } from "@/lib/booking/extraBaggage.server";
@@ -65,6 +67,7 @@ function parseTab(value?: string): AdminTab | undefined {
     value === "invoices" ||
     value === "cargo" ||
     value === "settings" ||
+    value === "audit" ||
     value === "deleted"
   ) {
     return value;
@@ -105,6 +108,11 @@ export default async function AdminPage({
     const ip = await getAdminLoginClientIp();
     const throttle = await getAdminLoginThrottle(ip);
     if (!throttle.ok) {
+      await recordAudit({
+        action: "auth.sign_in_blocked",
+        role: "anonymous",
+        summary: "Sign-in blocked: too many failed attempts",
+      });
       redirect(
         `/admin?error=${encodeURIComponent(throttle.message)}`,
       );
@@ -119,15 +127,27 @@ export default async function AdminPage({
     const role = parsed.success ? matchLoginRole(parsed.data.password) : null;
     if (!role) {
       await recordAdminLoginFailure(ip);
+      await recordAudit({
+        action: "auth.sign_in_failed",
+        role: "anonymous",
+        summary: "Wrong admin password",
+      });
       redirect("/admin?error=Invalid+password");
     }
     await clearAdminLoginFailures(ip);
     await setAdminSessionCookie(role);
+    await recordAudit({
+      action: "auth.sign_in",
+      role,
+      summary: `Signed in as ${role === "admin" ? "Admin" : "Sub-admin"}`,
+    });
     redirect(`/admin?tab=${homeTabForRole(role)}`);
   }
 
   async function logout() {
     "use server";
+    // Record before the cookie is cleared, so the role is still known.
+    await recordAudit({ action: "auth.sign_out" });
     await clearAdminSessionCookie();
     redirect("/admin");
   }
@@ -224,6 +244,7 @@ export default async function AdminPage({
     baggageOptions,
     manifestMonths,
     manifestSectors,
+    auditRows,
   ] = await Promise.all([
       prisma.flight.findMany({
         where: { deletedAt: null },
@@ -346,6 +367,8 @@ export default async function AdminPage({
         : Promise.resolve([]),
       requestedTab === "passengers" ? listManifestMonths() : Promise.resolve([]),
       requestedTab === "passengers" ? listManifestSectors() : Promise.resolve([]),
+      // Full admin only (enforced by the tab redirect above).
+      requestedTab === "audit" ? loadAuditLog() : Promise.resolve([]),
     ]);
 
   // Default to this month and the first sector so the tab opens on a list.
@@ -664,6 +687,7 @@ export default async function AdminPage({
             passengerManifest={passengerManifest}
             manifestMonths={manifestMonths}
             manifestSectors={manifestSectors}
+            auditRows={auditRows}
             deletedRecords={deletedRecords.map((row) => ({
               id: row.id,
               entityType: row.entityType,

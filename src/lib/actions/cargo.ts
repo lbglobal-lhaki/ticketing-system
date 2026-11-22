@@ -1,5 +1,6 @@
 "use server";
 
+import { recordAudit } from "@/lib/audit/auditLog";
 import { after } from "next/server";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
@@ -113,6 +114,7 @@ export async function createCargoSubmissionAction(
   }
 
   revalidatePath("/admin");
+  await recordAudit({ action: "cargo.create", entityType: "cargo", formData: formData });
   redirect("/admin?tab=cargo&saved=cargo-created");
 }
 
@@ -163,6 +165,7 @@ export async function updateCargoSubmissionAction(
   }
 
   revalidatePath("/admin");
+  await recordAudit({ action: "cargo.update", entityType: "cargo", formData: formData });
   redirect("/admin?tab=cargo&saved=cargo-updated");
 }
 
@@ -245,6 +248,7 @@ export async function setCargoPaidAction(formData: FormData) {
   }
 
   revalidatePath("/admin");
+  await recordAudit({ action: "cargo.payment", entityType: "cargo", formData: formData });
   redirect(
     `/admin?tab=cargo&saved=${
       shouldConfirm
@@ -285,6 +289,7 @@ export async function cancelCargoBookingAction(formData: FormData) {
   }
 
   revalidatePath("/admin");
+  await recordAudit({ action: "cargo.cancel", entityType: "cargo", formData: formData });
   redirect("/admin?tab=cargo&saved=cargo-cancelled");
 }
 
@@ -319,6 +324,7 @@ export async function reopenCargoBookingAction(formData: FormData) {
   }
 
   revalidatePath("/admin");
+  await recordAudit({ action: "cargo.reopen", entityType: "cargo", formData: formData });
   redirect("/admin?tab=cargo&saved=cargo-reopened");
 }
 
@@ -377,6 +383,7 @@ export async function deleteCargoSubmissionAction(formData: FormData) {
   }
 
   revalidatePath("/admin");
+  await recordAudit({ action: "cargo.delete", entityType: "cargo", formData: formData });
   redirect(
     `/admin?tab=cargo&saved=${ids.length > 1 ? "cargo-bulk-deleted" : "cargo-deleted"}`,
   );

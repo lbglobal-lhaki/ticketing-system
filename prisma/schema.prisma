@@ -259,8 +259,13 @@ model PriceQuote {
   adultCount             Int         @default(1)
   childCount             Int         @default(0)
   infantCount            Int         @default(0)
-  /// Adult package fare used for 75%/10% child/infant rates (cents).
+  /// Adult package fare the child/infant rates apply to (cents).
   unitAdultFareCents     Int         @default(0)
+  /// Child/infant rates (basis points) snapshotted when the quote was priced,
+  /// so an admin changing the rates mid-checkout cannot change the amount
+  /// between the card PaymentIntent and fulfilment.
+  childFareRateBps       Int         @default(7500)
+  infantFareRateBps      Int         @default(1000)
   /// Draft travellers collected on the passengers step (JSON array).
   travellersDraft        Json        @default("[]")
   /// Party-level special assistance notes (wheelchair, language, other).
@@ -754,7 +759,35 @@ model SiteSetting {
   defaultPayloadKg    Int      @default(13000)
   /// Weight budget per seated passenger — body + checked + cabin baggage (kg).
   passengerPayloadKg  Int      @default(100)
+  /// Child fare as a share of the adult fare, in basis points (7500 = 75%).
+  childFareRateBps    Int      @default(7500)
+  /// Infant (no seat) fare as a share of the adult fare (2500 = 25%).
+  infantFareRateBps   Int      @default(2500)
   updatedAt           DateTime @updatedAt
+}
+
+/// Who changed what, from which IP. Written by every admin action that
+/// changes data, plus admin sign-ins. Append-only: nothing in the app
+/// updates or deletes these rows.
+model AuditLog {
+  id         String   @id @default(cuid())
+  createdAt  DateTime @default(now())
+  /// "admin" | "sub_admin" | "anonymous" (failed sign-in) | "system".
+  actorRole  String
+  ipAddress  String   @default("")
+  userAgent  String   @default("")
+  /// Dotted verb, e.g. "settings.update", "booking.cancel".
+  action     String
+  entityType String   @default("")
+  entityId   String   @default("")
+  /// One readable line, e.g. "Infant fare 10% → 25%".
+  summary    String   @default("")
+  /// Before/after values or the submitted fields (secrets removed).
+  details    Json     @default("{}")
+
+  @@index([createdAt])
+  @@index([action])
+  @@index([entityType, entityId])
 }
 
 /// Admin-controlled cargo email draft / send record (not auto-sent).

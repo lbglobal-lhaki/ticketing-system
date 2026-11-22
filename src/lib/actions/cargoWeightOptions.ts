@@ -1,5 +1,6 @@
 "use server";
 
+import { recordAudit } from "@/lib/audit/auditLog";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
@@ -184,6 +185,7 @@ export async function saveCargoWeightOptionAction(
 
   revalidatePath("/admin");
   revalidatePath("/cargo");
+  await recordAudit({ action: "cargo_weight_option.save", entityType: "cargo_weight_option", formData: formData });
   redirect("/admin?tab=cargo&saved=cargo-weight-saved");
 }
 
@@ -207,11 +209,13 @@ export async function deleteCargoWeightOptionAction(formData: FormData) {
     });
     revalidatePath("/admin");
     revalidatePath("/cargo");
+    await recordAudit({ action: "cargo_weight_option.delete", entityType: "cargo_weight_option", formData: formData });
     redirect("/admin?tab=cargo&saved=cargo-weight-retired");
   }
 
   await prisma.cargoWeightOption.delete({ where: { id } });
   revalidatePath("/admin");
   revalidatePath("/cargo");
+  await recordAudit({ action: "cargo_weight_option.delete", entityType: "cargo_weight_option", formData: formData });
   redirect("/admin?tab=cargo&saved=cargo-weight-deleted");
 }

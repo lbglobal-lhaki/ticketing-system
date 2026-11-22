@@ -4,6 +4,11 @@ import {
   DEFAULT_PAYLOAD_KG,
 } from "@/lib/cargo/capacity";
 import type { SeatRates } from "@/lib/seats/catalog";
+import {
+  DEFAULT_COMPANION_FARE_RATES,
+  companionRates,
+  type CompanionFareRates,
+} from "@/lib/booking/passengers";
 
 export type SiteSettings = {
   seatWindowCents: number;
@@ -13,6 +18,9 @@ export type SiteSettings = {
   cargoMinChargeCents: number;
   defaultPayloadKg: number;
   passengerPayloadKg: number;
+  /** Child / infant fare as a share of the adult fare (basis points). */
+  childFareRateBps: number;
+  infantFareRateBps: number;
 };
 
 /** Seat surcharges start at 0 — selection is free until ops prices it. */
@@ -24,6 +32,8 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   cargoMinChargeCents: 0,
   defaultPayloadKg: DEFAULT_PAYLOAD_KG,
   passengerPayloadKg: DEFAULT_PASSENGER_PAYLOAD_KG,
+  childFareRateBps: DEFAULT_COMPANION_FARE_RATES.childRateBps,
+  infantFareRateBps: DEFAULT_COMPANION_FARE_RATES.infantRateBps,
 };
 
 export const SITE_SETTING_ID = "default";
@@ -47,6 +57,8 @@ export async function getSiteSettings(): Promise<SiteSettings> {
       cargoMinChargeCents: row.cargoMinChargeCents,
       defaultPayloadKg: row.defaultPayloadKg,
       passengerPayloadKg: row.passengerPayloadKg,
+      childFareRateBps: row.childFareRateBps,
+      infantFareRateBps: row.infantFareRateBps,
     };
   } catch (error) {
     console.error("[settings] falling back to defaults", error);
@@ -65,4 +77,9 @@ export function seatRatesFrom(settings: SiteSettings): SeatRates {
 /** Seat rates for the current site settings — the common case at call sites. */
 export async function getSeatRates(): Promise<SeatRates> {
   return seatRatesFrom(await getSiteSettings());
+}
+
+/** Child / infant fare rates currently set by the admin. */
+export async function getCompanionFareRates(): Promise<CompanionFareRates> {
+  return companionRates(await getSiteSettings());
 }

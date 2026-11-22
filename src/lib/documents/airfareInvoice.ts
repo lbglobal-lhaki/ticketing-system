@@ -158,7 +158,7 @@ export function renderAirfareInvoiceHtml(data: BookingDocumentData) {
     for (const p of children) {
       const total = Math.max(0, p.priceCents || 0);
       itemRows.push({
-        name: `Airfare — Child (75%) — ${p.fullName}`,
+        name: `Airfare — Child — ${p.fullName}`,
         qty: 1,
         unitCents: total,
         totalCents: total,
@@ -167,7 +167,7 @@ export function renderAirfareInvoiceHtml(data: BookingDocumentData) {
     for (const p of infants) {
       const total = Math.max(0, p.priceCents || 0);
       itemRows.push({
-        name: `Airfare — Infant (10%, no seat) — ${p.fullName}`,
+        name: `Airfare — Infant (no seat) — ${p.fullName}`,
         qty: 1,
         unitCents: total,
         totalCents: total,

@@ -1,5 +1,6 @@
 "use server";
 
+import { recordAudit } from "@/lib/audit/auditLog";
 import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/adminAuth";
 import { extractCargoShipment, type CargoAnswers } from "@/lib/cargo/parties";
@@ -80,7 +81,7 @@ const generateSchema = z.object({
 });
 
 /** Create editable email drafts for sender and/or receiver. Does not send. */
-export async function generateCargoEmailNoticesAction(input: {
+async function generateCargoEmailNoticesActionImpl(input: {
   cargoId: string;
   roles?: Array<"sender" | "receiver">;
   pickupLocation?: string;
@@ -205,7 +206,7 @@ const updateSchema = z.object({
   arrivalNote: z.string().trim().max(240).optional().or(z.literal("")),
 });
 
-export async function updateCargoEmailNoticeAction(input: {
+async function updateCargoEmailNoticeActionImpl(input: {
   id: string;
   toEmail: string;
   toName?: string;
@@ -250,7 +251,7 @@ export async function updateCargoEmailNoticeAction(input: {
   return { ok: true as const, notice: serializeNotice(updated) };
 }
 
-export async function sendCargoEmailNoticeAction(id: string) {
+async function sendCargoEmailNoticeActionImpl(id: string) {
   await requireAdmin();
   if (!id) return { ok: false as const, error: "Missing notice id" };
 
@@ -308,7 +309,7 @@ export async function sendCargoEmailNoticeAction(id: string) {
   return { ok: true as const, notice: serializeNotice(updated) };
 }
 
-export async function deleteCargoEmailNoticeAction(id: string) {
+async function deleteCargoEmailNoticeActionImpl(id: string) {
   await requireAdmin();
   if (!id) return { ok: false as const, error: "Missing notice id" };
 
@@ -332,7 +333,7 @@ export async function listCargoEmailNoticesAction(cargoId: string) {
 }
 
 /** Re-send the cargo invoice / acknowledgement. Never sends confirmation. */
-export async function sendCargoInvoiceEmailsAction(parcelNumber: string) {
+async function sendCargoInvoiceEmailsActionImpl(parcelNumber: string) {
   await requireAdmin();
   const result = await processCargoLifecycleEvent(
     parcelNumber,
@@ -353,7 +354,7 @@ export async function sendCargoInvoiceEmailsAction(parcelNumber: string) {
 }
 
 /** Official confirmation — refused unless payment is verified. */
-export async function sendCargoConfirmationEmailsAction(parcelNumber: string) {
+async function sendCargoConfirmationEmailsActionImpl(parcelNumber: string) {
   await requireAdmin();
   const row = await prisma.cargoSubmission.findUnique({
     where: { parcelNumber },
@@ -390,7 +391,7 @@ export async function sendCargoConfirmationEmailsAction(parcelNumber: string) {
   };
 }
 
-export async function retryCargoNotificationsAction(parcelNumber: string) {
+async function retryCargoNotificationsActionImpl(parcelNumber: string) {
   await requireAdmin();
   const result = await processCargoLifecycleEvent(
     parcelNumber,
@@ -410,4 +411,95 @@ export async function retryCargoNotificationsAction(parcelNumber: string) {
         ? "Failed notifications were retried."
         : "No failed notifications to retry.",
   };
+}
+
+export async function generateCargoEmailNoticesAction(...args: Parameters<typeof generateCargoEmailNoticesActionImpl>) {
+  const result = await generateCargoEmailNoticesActionImpl(...args);
+  if ((result as { ok?: boolean }).ok !== false) {
+    await recordAudit({
+      action: "cargo.email_drafts_generate",
+      entityType: "cargo",
+      entityId: (args[0] as { cargoId?: string })?.cargoId ?? "",
+      details: { input: args[0] as unknown },
+    });
+  }
+  return result;
+}
+
+export async function updateCargoEmailNoticeAction(...args: Parameters<typeof updateCargoEmailNoticeActionImpl>) {
+  const result = await updateCargoEmailNoticeActionImpl(...args);
+  if ((result as { ok?: boolean }).ok !== false) {
+    await recordAudit({
+      action: "cargo.email_draft_update",
+      entityType: "cargo",
+      entityId: (args[0] as { id?: string })?.id ?? "",
+      details: { input: args[0] as unknown },
+    });
+  }
+  return result;
+}
+
+export async function sendCargoEmailNoticeAction(...args: Parameters<typeof sendCargoEmailNoticeActionImpl>) {
+  const result = await sendCargoEmailNoticeActionImpl(...args);
+  if ((result as { ok?: boolean }).ok !== false) {
+    await recordAudit({
+      action: "cargo.email_send",
+      entityType: "cargo",
+      entityId: String(args[0] ?? ""),
+      details: { input: args[0] as unknown },
+    });
+  }
+  return result;
+}
+
+export async function deleteCargoEmailNoticeAction(...args: Parameters<typeof deleteCargoEmailNoticeActionImpl>) {
+  const result = await deleteCargoEmailNoticeActionImpl(...args);
+  if ((result as { ok?: boolean }).ok !== false) {
+    await recordAudit({
+      action: "cargo.email_draft_delete",
+      entityType: "cargo",
+      entityId: String(args[0] ?? ""),
+      details: { input: args[0] as unknown },
+    });
+  }
+  return result;
+}
+
+export async function sendCargoInvoiceEmailsAction(...args: Parameters<typeof sendCargoInvoiceEmailsActionImpl>) {
+  const result = await sendCargoInvoiceEmailsActionImpl(...args);
+  if ((result as { ok?: boolean }).ok !== false) {
+    await recordAudit({
+      action: "cargo.invoice_email",
+      entityType: "cargo",
+      entityId: String(args[0] ?? ""),
+      details: { input: args[0] as unknown },
+    });
+  }
+  return result;
+}
+
+export async function sendCargoConfirmationEmailsAction(...args: Parameters<typeof sendCargoConfirmationEmailsActionImpl>) {
+  const result = await sendCargoConfirmationEmailsActionImpl(...args);
+  if ((result as { ok?: boolean }).ok !== false) {
+    await recordAudit({
+      action: "cargo.confirmation_email",
+      entityType: "cargo",
+      entityId: String(args[0] ?? ""),
+      details: { input: args[0] as unknown },
+    });
+  }
+  return result;
+}
+
+export async function retryCargoNotificationsAction(...args: Parameters<typeof retryCargoNotificationsActionImpl>) {
+  const result = await retryCargoNotificationsActionImpl(...args);
+  if ((result as { ok?: boolean }).ok !== false) {
+    await recordAudit({
+      action: "cargo.notifications_retry",
+      entityType: "cargo",
+      entityId: String(args[0] ?? ""),
+      details: { input: args[0] as unknown },
+    });
+  }
+  return result;
 }

@@ -15,7 +15,8 @@ export type AdminTab =
   | "invoices"
   | "cargo"
   | "settings"
-  | "deleted";
+  | "deleted"
+  | "audit";
 
 export const SUB_ADMIN_TABS: readonly AdminTab[] = [
   "bookings",
@@ -37,6 +38,7 @@ const ALL_TABS: readonly AdminTab[] = [
   "cargo",
   "settings",
   "deleted",
+  "audit",
 ];
 
 export function canAccessAdminTab(role: AdminRole, tab: AdminTab) {

@@ -9,6 +9,7 @@ import {
 } from "@/lib/booking/passengers";
 import { getCheckoutQuoteState } from "@/lib/checkout/loadQuote";
 import { listSellableExtraBaggageOptions } from "@/lib/booking/extraBaggage.server";
+import { getCompanionFareRates } from "@/lib/settings";
 
 export default async function PassengerDetailsPage({
   params,
@@ -19,9 +20,10 @@ export default async function PassengerDetailsPage({
 }) {
   const { quoteId } = await params;
   const { error } = await searchParams;
-  const [state, baggageOptions] = await Promise.all([
+  const [state, baggageOptions, companionFareRates] = await Promise.all([
     getCheckoutQuoteState(quoteId),
     listSellableExtraBaggageOptions(),
+    getCompanionFareRates(),
   ]);
   if (!state) notFound();
 
@@ -71,6 +73,7 @@ export default async function PassengerDetailsPage({
                 initialTravellers={draftList}
                 initialSpecialAssistance={q.specialAssistance}
                 baggageOptions={baggageOptions}
+                companionFareRates={companionFareRates}
                 roundTrip={state.isRound}
                 ageOnIso={formatDateOfBirth(q.flight.departureAt)}
                 initial={{

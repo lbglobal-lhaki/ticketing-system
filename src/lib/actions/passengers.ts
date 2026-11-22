@@ -22,6 +22,7 @@ import {
 } from "@/lib/forms/formAction";
 import { CUSTOMER_SEAT_SELECTION_ENABLED } from "@/lib/seats/customerSeatSelection";
 import { getSessionId } from "@/lib/session";
+import { getCompanionFareRates } from "@/lib/settings";
 
 function parseCount(raw: FormDataEntryValue | null, fallback: number, max: number) {
   const n = Number(raw);
@@ -115,11 +116,13 @@ export async function savePassengerDetailsAction(
     });
     const primary = travellers[0]!;
 
+    const rates = await getCompanionFareRates();
     const quotedPriceCents = partyFareCents({
       adultUnitFareCents: unitAdultFareCents,
       adults,
       children,
       infants,
+      rates,
     });
 
     const hold = await syncQuoteSeatHold(quoteId, sessionId, seatsBooked);
@@ -140,6 +143,8 @@ export async function savePassengerDetailsAction(
         childCount: children,
         infantCount: infants,
         unitAdultFareCents,
+        childFareRateBps: rates.childRateBps,
+        infantFareRateBps: rates.infantRateBps,
         quotedPriceCents,
         travellersDraft: travellers as unknown as Prisma.InputJsonValue,
         specialAssistance: specialAssistanceToJson(

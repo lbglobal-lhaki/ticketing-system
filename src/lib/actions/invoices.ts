@@ -1,5 +1,7 @@
 "use server";
 
+import { formatAud } from "@/lib/pricing";
+import { diffFields, recordAudit } from "@/lib/audit/auditLog";
 import { requireAdmin } from "@/lib/adminAuth";
 
 import { revalidatePath } from "next/cache";
@@ -83,6 +85,7 @@ export async function markInvoicePaidAction(formData: FormData) {
   }
 
   revalidatePath("/admin");
+  await recordAudit({ action: "invoice.mark_paid", entityType: "invoice", formData: formData });
   redirect("/admin?tab=invoices&saved=invoice-paid");
 }
 
@@ -120,6 +123,7 @@ export async function reactivateInvoiceAction(formData: FormData) {
   }
 
   revalidatePath("/admin");
+  await recordAudit({ action: "invoice.reactivate", entityType: "invoice", formData: formData });
   redirect("/admin?tab=invoices&saved=invoice-reactivated");
 }
 
@@ -176,6 +180,7 @@ export async function markInvoiceUnpaidAction(formData: FormData) {
   });
 
   revalidatePath("/admin");
+  await recordAudit({ action: "invoice.mark_unpaid", entityType: "invoice", formData: formData });
   redirect("/admin?tab=invoices&saved=invoice-unpaid");
 }
 
@@ -191,6 +196,7 @@ export async function markInvoiceSentAction(formData: FormData) {
     );
   }
   revalidatePath("/admin");
+  await recordAudit({ action: "invoice.email_sent", entityType: "invoice", formData: formData });
   redirect(`/admin?tab=invoices&saved=invoice-sent${warningQuery(result)}`);
 }
 
@@ -207,6 +213,7 @@ export async function sendTravelDocumentEmailAction(formData: FormData) {
     );
   }
   revalidatePath("/admin");
+  await recordAudit({ action: "invoice.travel_doc_email", entityType: "invoice", formData: formData });
   redirect(`/admin?tab=invoices&saved=travel-doc-sent${warningQuery(result)}`);
 }
 
@@ -223,6 +230,7 @@ export async function sendAirfareInvoiceEmailAction(formData: FormData) {
     );
   }
   revalidatePath("/admin");
+  await recordAudit({ action: "invoice.airfare_invoice_email", entityType: "invoice", formData: formData });
   redirect(
     `/admin?tab=invoices&saved=airfare-invoice-sent${warningQuery(result)}`,
   );
@@ -498,6 +506,49 @@ async function persistInvoiceDocument(formData: FormData) {
   revalidatePath(`/documents/invoice/${existing.invoiceNumber}`);
   revalidatePath(`/documents/eticket/${existing.booking.bookingRef}`);
 
+  const moneyBefore = {
+    airfareCents: existing.airfareCents,
+    airportTaxesCents: existing.airportTaxesCents,
+    extraBaggageCents: existing.extraBaggageCents,
+    travelInsuranceCents: existing.travelInsuranceCents,
+    otherChargesCents: existing.otherChargesCents,
+    serviceFeeCents: existing.serviceFeeCents,
+    gstRateBps: existing.gstRateBps,
+    gstOverrideCents: existing.gstOverrideCents,
+    amountCents: existing.amountCents,
+    customerName: existing.customerName,
+    customerEmail: existing.customerEmail,
+    dueAt: existing.dueAt,
+  };
+  const invoiceChanges = diffFields(moneyBefore, {
+    airfareCents,
+    airportTaxesCents,
+    extraBaggageCents,
+    travelInsuranceCents,
+    otherChargesCents,
+    serviceFeeCents,
+    gstRateBps,
+    gstOverrideCents,
+    amountCents: totals.amountCents,
+    customerName: parsed.data.customerName,
+    customerEmail: parsed.data.customerEmail,
+    dueAt,
+  });
+  await recordAudit({
+    action: "invoice.update",
+    entityType: "invoice",
+    entityId: existing.id,
+    summary: `Invoice ${existing.invoiceNumber} edited${
+      invoiceChanges.amountCents
+        ? `: total ${formatAud(existing.amountCents)} → ${formatAud(totals.amountCents)}`
+        : Object.keys(invoiceChanges).length
+          ? `: ${Object.keys(invoiceChanges).join(", ")}`
+          : " (no changes)"
+    }`,
+    details: { changes: invoiceChanges },
+    formData,
+  });
+
   return {
     ok: true as const,
     bookingId: existing.bookingId,
@@ -740,13 +791,17 @@ async function generateAirfareInvoiceFields(id: string) {
 /** Modal-friendly generate — travel document only (no redirect). */
 export async function generateTravelDocumentModalAction(invoiceId: string) {
   await requireAdmin();
-  return generateTravelDocumentFields(invoiceId);
+  const result = await generateTravelDocumentFields(invoiceId);
+  await recordAudit({ action: "invoice.generate_travel_doc", entityType: "invoice", entityId: invoiceId });
+  return result;
 }
 
 /** Modal-friendly generate — airfare invoice only (no redirect). */
 export async function generateAirfareInvoiceModalAction(invoiceId: string) {
   await requireAdmin();
-  return generateAirfareInvoiceFields(invoiceId);
+  const result = await generateAirfareInvoiceFields(invoiceId);
+  await recordAudit({ action: "invoice.generate_airfare_invoice", entityType: "invoice", entityId: invoiceId });
+  return result;
 }
 
 /** Backfill both documents' fields on an existing invoice (generate / refresh). */
@@ -767,6 +822,7 @@ export async function generateInvoiceDocumentsAction(formData: FormData) {
       `/admin?tab=invoices&error=${encodeURIComponent(airfare.error)}`,
     );
   }
+  await recordAudit({ action: "invoice.generate", entityType: "invoice", formData: formData });
   redirect(
     `/admin?tab=invoices&saved=invoice-generated&focus=${encodeURIComponent(id)}`,
   );
@@ -795,6 +851,7 @@ export async function sendTravelDocumentEmailModalAction(invoiceId: string) {
       };
     }
 
+    await recordAudit({ action: "invoice.travel_doc_email", entityType: "invoice", entityId: invoiceId });
     return { ok: true as const, travelDocSentAt: sentAt };
   } catch (error) {
     const message =
@@ -820,6 +877,12 @@ export async function sendAirfareInvoiceEmailModalAction(invoiceId: string) {
       where: { id: invoiceId },
       data: { sentAt: new Date(sentAt) },
     });
+    await recordAudit({
+      action: "invoice.airfare_invoice_email",
+      entityType: "invoice",
+      entityId: invoiceId,
+      summary: "Marked sent (email not configured)",
+    });
     return {
       ok: true as const,
       sentAt,
@@ -828,6 +891,7 @@ export async function sendAirfareInvoiceEmailModalAction(invoiceId: string) {
     };
   }
 
+  await recordAudit({ action: "invoice.airfare_invoice_email", entityType: "invoice", entityId: invoiceId });
   return { ok: true as const, sentAt };
 }
 
@@ -848,6 +912,12 @@ export async function sendInvoiceEmailModalAction(invoiceId: string) {
       data: { sentAt: new Date() },
     });
     revalidatePath("/admin");
+    await recordAudit({
+      action: "invoice.email",
+      entityType: "invoice",
+      entityId: invoiceId,
+      summary: "Marked sent (email not configured)",
+    });
     return {
       ok: true as const,
       warning:
@@ -856,6 +926,7 @@ export async function sendInvoiceEmailModalAction(invoiceId: string) {
   }
 
   revalidatePath("/admin");
+  await recordAudit({ action: "invoice.email", entityType: "invoice", entityId: invoiceId });
   return { ok: true as const };
 }
 
@@ -898,6 +969,7 @@ export async function deleteInvoiceAction(formData: FormData) {
   );
 
   revalidatePath("/admin");
+  await recordAudit({ action: "invoice.delete", entityType: "invoice", formData: formData });
   redirect(
     `/admin?tab=invoices&saved=${invoices.length > 1 ? "invoices-deleted" : "invoice-deleted"}`,
   );
@@ -930,5 +1002,11 @@ export async function deleteInvoiceModalAction(invoiceId: string) {
   });
 
   revalidatePath("/admin");
+  await recordAudit({
+    action: "invoice.delete",
+    entityType: "invoice",
+    entityId: invoiceId,
+    summary: `Invoice ${invoice.invoiceNumber} deleted (booking ${invoice.booking.bookingRef}, ${formatAud(invoice.amountCents)})`,
+  });
   return { ok: true as const };
 }

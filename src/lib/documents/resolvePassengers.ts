@@ -1,6 +1,7 @@
 import {
   allocatesSeat,
   childFareCents,
+  companionRates,
   infantFareCents,
   travellerDisplayName,
   type TravellerDraft,
@@ -13,6 +14,9 @@ type QuoteParty = {
   childCount: number;
   infantCount: number;
   travellersDraft?: unknown;
+  /** Rates the quote was priced at (older quotes: defaults). */
+  childFareRateBps?: number | null;
+  infantFareRateBps?: number | null;
 } | null;
 
 type BookingSeed = {
@@ -55,6 +59,7 @@ export function resolveDocumentPassengers(input: {
         ];
 
   const unit = quote && quote.unitAdultFareCents > 0 ? quote.unitAdultFareCents : 0;
+  const rates = companionRates(quote);
   const adultsN = quote ? Math.max(1, quote.adultCount || 1) : 0;
   const childrenN = quote ? Math.max(0, quote.childCount || 0) : 0;
   const infantsN = quote ? Math.max(0, quote.infantCount || 0) : 0;
@@ -100,9 +105,9 @@ export function resolveDocumentPassengers(input: {
           existing?.priceCents && existing.priceCents > 0
             ? existing.priceCents
             : type === "child"
-              ? childFareCents(unit)
+              ? childFareCents(unit, rates)
               : type === "infant"
-                ? infantFareCents(unit)
+                ? infantFareCents(unit, rates)
                 : 0,
         allocatesSeat: allocatesSeat(type),
         seatOutbound: existing?.seatOutbound || d?.seatOutbound || "",
@@ -145,12 +150,12 @@ export function resolveDocumentPassengers(input: {
     passengers = passengers.map((p) => {
       if ((p.priceCents ?? 0) > 0) return p;
       if (p.passengerType === "child") {
-        return { ...p, priceCents: childFareCents(unit), allocatesSeat: true };
+        return { ...p, priceCents: childFareCents(unit, rates), allocatesSeat: true };
       }
       if (p.passengerType === "infant") {
         return {
           ...p,
-          priceCents: infantFareCents(unit),
+          priceCents: infantFareCents(unit, rates),
           allocatesSeat: false,
         };
       }

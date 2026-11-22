@@ -1,5 +1,6 @@
 "use server";
 
+import { recordAudit } from "@/lib/audit/auditLog";
 import { revalidatePath } from "next/cache";
 import { isRedirectError } from "next/dist/client/components/redirect-error";
 import { redirect } from "next/navigation";
@@ -88,6 +89,7 @@ export async function saveExtraBaggageOptionAction(
   }
 
   revalidateBaggage();
+  await recordAudit({ action: "baggage_option.save", entityType: "baggage_option", formData: formData });
   redirect(`${SETTINGS}&saved=baggage-option-saved`);
 }
 
@@ -99,5 +101,6 @@ export async function deleteExtraBaggageOptionAction(formData: FormData) {
 
   await prisma.extraBaggageOption.deleteMany({ where: { id } });
   revalidateBaggage();
+  await recordAudit({ action: "baggage_option.delete", entityType: "baggage_option", formData: formData });
   redirect(`${SETTINGS}&saved=baggage-option-deleted`);
 }

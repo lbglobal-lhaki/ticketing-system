@@ -15,7 +15,13 @@ import { toDateTimeLocalValue } from "@/lib/datetime";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { formatAud } from "@/lib/pricing";
 import { EXTRA_BAG_AUD, extraBaggageCentsForBags } from "@/lib/pricing/baggage";
-import { childFareCents, infantFareCents, formatDateOfBirth } from "@/lib/booking/passengers";
+import {
+  childFareCents,
+  formatDateOfBirth,
+  formatRateBps,
+  infantFareCents,
+  type CompanionFareRates,
+} from "@/lib/booking/passengers";
 import { INFANT_BAGGAGE_POLICY } from "@/lib/fares/baggageAllowance";
 import { SpecialAssistanceFields } from "@/components/SpecialAssistanceFields";
 
@@ -97,10 +103,13 @@ function splitCompanions(passengers: EditablePassenger[]) {
 export function BookingEditModal({
   booking,
   flightOptions,
+  companionFareRates,
   onClose,
 }: {
   booking: EditableBooking;
   flightOptions: BookingEditFlight[];
+  /** Admin-set rates; applied only to passengers added in this edit. */
+  companionFareRates: CompanionFareRates;
   onClose: () => void;
 }) {
   const canEditSeats =
@@ -396,9 +405,10 @@ export function BookingEditModal({
             onChange={setChildren}
             canChangeCount={canEditSeats}
             priceMode={autoCompanionFares ? "auto" : "edit"}
-            autoPriceAud={(childFareCents(adultUnitCents) / 100).toFixed(2)}
+            autoPriceAud={(childFareCents(adultUnitCents, companionFareRates) / 100).toFixed(2)}
+            autoRateBps={companionFareRates.childRateBps}
             fieldErrors={sticky.fieldErrors}
-            description="Children get a seat at 75% of the adult fare. Date of birth is required — 2–11 years old on the departure date."
+            description={`Children get a seat at ${formatRateBps(companionFareRates.childRateBps)} of the adult fare. Existing passengers keep the fare they were sold at. Date of birth is required — 2–11 years old on the departure date.`}
           />
           <PassengerGroupFields
             type="infant"
@@ -407,9 +417,10 @@ export function BookingEditModal({
             onChange={setInfants}
             canChangeCount={canEditSeats}
             priceMode={autoCompanionFares ? "auto" : "edit"}
-            autoPriceAud={(infantFareCents(adultUnitCents) / 100).toFixed(2)}
+            autoPriceAud={(infantFareCents(adultUnitCents, companionFareRates) / 100).toFixed(2)}
+            autoRateBps={companionFareRates.infantRateBps}
             fieldErrors={sticky.fieldErrors}
-            description={`Infants get a ticket at 10% of the adult fare but no seat. ${INFANT_BAGGAGE_POLICY} Date of birth is required — under 2 years on the departure date.`}
+            description={`Infants get a ticket at ${formatRateBps(companionFareRates.infantRateBps)} of the adult fare but no seat. Existing passengers keep the fare they were sold at. ${INFANT_BAGGAGE_POLICY} Date of birth is required — under 2 years on the departure date.`}
           />
 
           <div className="space-y-2">
@@ -505,8 +516,10 @@ export function BookingEditModal({
               <span className="block text-xs text-muted">
                 Extra bags are ${EXTRA_BAG_AUD.toFixed(2)} each. Changing the bag
                 count updates the invoice baggage line and this total by that
-                amount. Child (75%) and infant (10%) fares are applied from the
-                adult fare automatically.
+                amount. New children and infants are priced at{" "}
+                {formatRateBps(companionFareRates.childRateBps)} and{" "}
+                {formatRateBps(companionFareRates.infantRateBps)} of the adult
+                fare; existing passengers keep their fare.
               </span>
             </label>
           </div>

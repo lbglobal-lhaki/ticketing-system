@@ -121,6 +121,8 @@ export async function loadBookingDocumentData(
     quote: quote
       ? {
           unitAdultFareCents: quote.unitAdultFareCents,
+          childFareRateBps: quote.childFareRateBps,
+          infantFareRateBps: quote.infantFareRateBps,
           adultCount: quote.adultCount,
           childCount: quote.childCount,
           infantCount: quote.infantCount,

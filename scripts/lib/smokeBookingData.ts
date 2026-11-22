@@ -1,3 +1,4 @@
+import { childFareCents, infantFareCents } from "../../src/lib/booking/passengers";
 import type { BookingDocumentData } from "../../src/lib/documents/templates";
 
 export type SmokePartyOptions = {
@@ -37,7 +38,7 @@ export function makeSmokeBookingData(
       nationality: "Bhutanese",
       ticketNumber: `TKT${200000 + i}`,
       passengerType: "child" as const,
-      priceCents: Math.round(unit * 0.75),
+      priceCents: childFareCents(unit),
       allocatesSeat: true,
     })),
     ...Array.from({ length: infants }, (_, i) => ({
@@ -48,15 +49,15 @@ export function makeSmokeBookingData(
       nationality: "Bhutanese",
       ticketNumber: `TKT${300000 + i}`,
       passengerType: "infant" as const,
-      priceCents: Math.round(unit * 0.1),
+      priceCents: infantFareCents(unit),
       allocatesSeat: false,
     })),
   ];
 
   const airfareCents =
     unit * opts.adults +
-    Math.round(unit * 0.75) * children +
-    Math.round(unit * 0.1) * infants;
+    childFareCents(unit) * children +
+    infantFareCents(unit) * infants;
   const confirmed = (opts.status ?? "confirmed") === "confirmed";
 
   return {

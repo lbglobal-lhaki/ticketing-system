@@ -1,5 +1,7 @@
 "use server";
 
+import { formatAud } from "@/lib/pricing";
+import { recordAudit } from "@/lib/audit/auditLog";
 import { requireAdmin, requireFullAdmin } from "@/lib/adminAuth";
 
 import { revalidatePath } from "next/cache";
@@ -143,6 +145,7 @@ export async function createFlightAction(
   revalidatePath("/admin");
   revalidatePath("/flights");
   revalidatePath("/");
+  await recordAudit({ action: "flight.create", entityType: "flight", formData: formData });
   redirect("/admin?tab=flights&saved=added");
 }
 
@@ -323,6 +326,7 @@ export async function updateFlightAction(
   revalidatePath("/admin");
   revalidatePath("/flights");
   revalidatePath("/");
+  await recordAudit({ action: "flight.update", entityType: "flight", formData: formData });
   redirect("/admin?tab=flights&saved=updated");
 }
 
@@ -349,12 +353,36 @@ export async function updateFarePriceAction(formData: FormData) {
   }
 
   const priceCents = Math.round(parsed.data.priceAud * 100);
+  const before = await prisma.fareRelease.findUnique({
+    where: { id: parsed.data.id },
+    select: {
+      name: true,
+      cabinClass: true,
+      priceCents: true,
+      roundTripPriceCents: true,
+      flight: { select: { flightNumber: true, departureAt: true } },
+    },
+  });
   await prisma.fareRelease.update({
     where: { id: parsed.data.id },
     data:
       parsed.data.priceKind === "round_trip"
         ? { roundTripPriceCents: priceCents }
         : { priceCents },
+  });
+
+  const oldCents =
+    parsed.data.priceKind === "round_trip" ? before?.roundTripPriceCents : before?.priceCents;
+  await recordAudit({
+    action: "fare.price_update",
+    entityType: "fare",
+    entityId: parsed.data.id,
+    summary: `${before?.flight.flightNumber ?? "Flight"} ${before?.name ?? "fare"} (${before?.cabinClass ?? ""}, ${parsed.data.priceKind.replace("_", "-")}): ${formatAud(oldCents ?? 0)} → ${formatAud(priceCents)}`,
+    details: {
+      priceKind: parsed.data.priceKind,
+      changes: { priceCents: { from: oldCents ?? null, to: priceCents } },
+      flightDeparture: before?.flight.departureAt.toISOString() ?? null,
+    },
   });
 
   revalidatePath("/admin");
@@ -422,6 +450,7 @@ export async function bulkUpdateFareTierPriceAction(formData: FormData) {
   revalidatePath("/admin");
   revalidatePath("/flights");
   revalidatePath("/");
+  await recordAudit({ action: "fare.bulk_price_update", entityType: "fare", formData: formData });
   redirect(
     `/admin?tab=flights&saved=bulk-price&count=${result.count}`,
   );
@@ -440,6 +469,7 @@ export async function removeFlightAction(formData: FormData) {
   revalidatePath("/admin");
   revalidatePath("/flights");
   revalidatePath("/");
+  await recordAudit({ action: "flight.hide", entityType: "flight", formData: formData });
   redirect("/admin?tab=flights&saved=removed");
 }
 
@@ -456,6 +486,7 @@ export async function restoreFlightAction(formData: FormData) {
   revalidatePath("/admin");
   revalidatePath("/flights");
   revalidatePath("/");
+  await recordAudit({ action: "flight.unhide", entityType: "flight", formData: formData });
   redirect("/admin?tab=flights&saved=restored");
 }
 
@@ -501,6 +532,7 @@ export async function deleteFlightAction(formData: FormData) {
   );
 
   revalidateFlightPages();
+  await recordAudit({ action: "flight.trash", entityType: "flight", formData: formData });
   redirect(
     `/admin?tab=flights&saved=${flights.length > 1 ? "flights-trashed" : "flight-trashed"}`,
   );
@@ -534,6 +566,7 @@ export async function restoreDeletedFlightAction(formData: FormData) {
   );
 
   revalidateFlightPages();
+  await recordAudit({ action: "flight.restore", entityType: "flight", formData: formData });
   redirect(
     `/admin?tab=deleted&saved=${flights.length > 1 ? "flights-restored" : "flight-restored"}`,
   );
@@ -647,6 +680,7 @@ export async function purgeFlightAction(formData: FormData) {
   );
 
   revalidateFlightPages();
+  await recordAudit({ action: "flight.delete_permanently", entityType: "flight", formData: formData });
   redirect(
     `/admin?tab=deleted&saved=${flights.length > 1 ? "flights-deleted" : "deleted"}`,
   );

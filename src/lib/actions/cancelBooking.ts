@@ -1,5 +1,6 @@
 "use server";
 
+import { recordAudit } from "@/lib/audit/auditLog";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
@@ -88,6 +89,7 @@ export async function cancelBookingAction(formData: FormData) {
   revalidatePath("/admin");
 
   if (!input.notifyCustomer) {
+    await recordAudit({ action: "booking.cancel", entityType: "booking", formData: formData });
     redirect(`${BOOKINGS}&saved=booking-cancelled`);
   }
 
@@ -97,12 +99,14 @@ export async function cancelBookingAction(formData: FormData) {
       bookingRef,
       error: mail.error,
     });
+    await recordAudit({ action: "booking.cancel", entityType: "booking", formData: formData });
     redirect(
       `${BOOKINGS}&saved=booking-cancelled&error=${encodeURIComponent(
         `Booking ${bookingRef} is cancelled, but the email could not be sent: ${mail.error} Use "Send cancellation email" to retry.`,
       )}`,
     );
   }
+  await recordAudit({ action: "booking.cancel", entityType: "booking", formData: formData });
   redirect(`${BOOKINGS}&saved=booking-cancelled-emailed`);
 }
 
@@ -119,6 +123,7 @@ export async function sendBookingCancellationEmailAction(formData: FormData) {
 
   console.info("[booking:cancel-email] sent", { bookingId: id, by: session.role });
   revalidatePath("/admin");
+  await recordAudit({ action: "booking.cancellation_email", entityType: "booking", formData: formData });
   redirect(`${BOOKINGS}&saved=booking-cancellation-emailed`);
 }
 
@@ -192,6 +197,7 @@ export async function decideSeatReturnAction(formData: FormData) {
   revalidatePath("/admin");
   revalidatePath("/flights");
   revalidatePath("/");
+  await recordAudit({ action: "booking.seat_decision", entityType: "booking", formData: formData });
   redirect(
     `${CANCELLATIONS}&saved=${
       input.decision === "return" ? "seats-returned" : "seats-not-returned"

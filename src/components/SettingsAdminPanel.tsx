@@ -16,7 +16,49 @@ export type AdminSiteSettings = {
   cargoMinChargeCents: number;
   defaultPayloadKg: number;
   passengerPayloadKg: number;
+  childFareRateBps: number;
+  infantFareRateBps: number;
 };
+
+function PercentField({
+  name,
+  label,
+  hint,
+  bps,
+  error,
+}: {
+  name: string;
+  label: string;
+  hint?: string;
+  bps: number;
+  error?: string;
+}) {
+  return (
+    <label className="space-y-1 text-sm">
+      <span className="text-xs uppercase tracking-[0.12em] text-muted">{label}</span>
+      <span className="relative block">
+        <input
+          name={name}
+          type="number"
+          inputMode="decimal"
+          min={0}
+          max={100}
+          step={0.01}
+          required
+          defaultValue={bps / 100}
+          data-field-key={name}
+          aria-invalid={error ? true : undefined}
+          className={labeledControlClass(`${fieldClass} pr-8`, error)}
+        />
+        <span aria-hidden className="pointer-events-none absolute inset-y-0 right-0 flex items-center text-sm text-muted">
+          %
+        </span>
+      </span>
+      {hint ? <span className="block text-xs text-muted">{hint}</span> : null}
+      <FieldError error={error} />
+    </label>
+  );
+}
 
 const fieldClass =
   "w-full border-0 border-b border-line bg-transparent py-3 text-sm text-foreground outline-none transition focus:border-accent";
@@ -126,6 +168,34 @@ export function SettingsAdminPanel({
 
   return (
     <form onSubmit={sticky.onSubmit} className="space-y-5">
+      <Card
+        title="Child and infant fares"
+        description="Children and infants pay this share of the adult fare, online and on walk-in bookings. A new rate applies to new bookings only: existing bookings keep the fare they were sold at. Every change is recorded in the Audit log."
+      >
+        <PercentField
+          name="childRatePct"
+          label="Child fare (% of adult)"
+          hint="Ages 2–11, with a seat"
+          bps={settings.childFareRateBps}
+          error={err("childRatePct")}
+        />
+        <PercentField
+          name="infantRatePct"
+          label="Infant fare (% of adult)"
+          hint="Under 2, no seat"
+          bps={settings.infantFareRateBps}
+          error={err("infantRatePct")}
+        />
+        <div className="rounded-card border border-line bg-background p-4 text-sm text-muted sm:col-span-2">
+          <p className="font-medium text-foreground">Right now</p>
+          <p className="mt-1">
+            On a {formatAud(100_000)} adult fare: child{" "}
+            {formatAud(Math.round((100_000 * settings.childFareRateBps) / 10_000))} · infant{" "}
+            {formatAud(Math.round((100_000 * settings.infantFareRateBps) / 10_000))}
+          </p>
+        </div>
+      </Card>
+
       <Card
         title="Seat selection pricing"
         description={

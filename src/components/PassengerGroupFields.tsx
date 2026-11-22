@@ -5,9 +5,8 @@ import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { FieldError, labeledControlClass } from "@/components/forms/FieldError";
 import {
   CHILD_AGE_RANGE_LABEL,
-  CHILD_FARE_RATE,
-  INFANT_FARE_RATE,
   INFANT_MAX_AGE_YEARS,
+  formatRateBps,
   passengerTypeLabel,
   type PassengerType,
 } from "@/lib/booking/passengers";
@@ -52,11 +51,13 @@ type Props = {
   description: string;
   /**
    * "edit" — admin types a price (legacy / custom bookings).
-   * "auto" — child 75% / infant 10% of the adult fare; shown read-only.
+   * "auto" — the admin-set child / infant rate of the adult fare; read-only.
    */
   priceMode?: "edit" | "auto";
   /** AUD string used when priceMode is "auto". */
   autoPriceAud?: string;
+  /** The rate behind autoPriceAud (basis points), for the helper text. */
+  autoRateBps?: number;
   fieldErrors?: Record<string, string>;
 };
 
@@ -70,6 +71,7 @@ export function PassengerGroupFields({
   description,
   priceMode = "edit",
   autoPriceAud,
+  autoRateBps,
   fieldErrors = {},
 }: Props) {
   const label = passengerTypeLabel(type);
@@ -255,21 +257,25 @@ export function PassengerGroupFields({
               <span className="text-xs uppercase tracking-[0.12em] text-muted">
                 {label} price (AUD)
               </span>
-              <input
-                type="hidden"
-                name={`${namePrefix}PriceAud`}
-                value={autoPriceAud || "0.00"}
-              />
-              <p className="py-2 font-medium text-foreground">
-                {autoPriceAud && Number(autoPriceAud) > 0
-                  ? formatAud(Math.round(Number(autoPriceAud) * 100))
-                  : "—"}
-              </p>
-              <span className="block text-xs text-muted">
-                {type === "infant"
-                  ? `${Math.round(INFANT_FARE_RATE * 100)}% of the adult fare · automatic`
-                  : `${Math.round(CHILD_FARE_RATE * 100)}% of the adult fare · automatic`}
-              </span>
+              {(() => {
+                // A passenger already on the booking keeps the fare they were
+                // sold at (the server enforces this too); new ones get the rate.
+                const kept = Boolean(pax.ticketNumber) && Number(pax.priceAud) > 0;
+                const shown = kept ? pax.priceAud : autoPriceAud || "0.00";
+                return (
+                  <>
+                    <input type="hidden" name={`${namePrefix}PriceAud`} value={shown} />
+                    <p className="py-2 font-medium text-foreground">
+                      {Number(shown) > 0 ? formatAud(Math.round(Number(shown) * 100)) : "—"}
+                    </p>
+                    <span className="block text-xs text-muted">
+                      {kept
+                        ? "Fare when booked · kept"
+                        : `${autoRateBps !== undefined ? formatRateBps(autoRateBps) : "Set rate"} of the adult fare · automatic`}
+                    </span>
+                  </>
+                );
+              })()}
             </div>
           ) : needsPrice ? (
             <label className="space-y-1 text-sm">

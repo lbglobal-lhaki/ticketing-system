@@ -5,6 +5,7 @@ import { useState } from "react";
 import { FareComparisonRow } from "@/components/fares/FareComparisonRow";
 import { SelectedFlightSummary } from "@/components/fares/SelectedFlightSummary";
 import { productsPricedForTrip } from "@/lib/fares/products";
+import { companionRatesNote, type CompanionFareRates } from "@/lib/booking/passengers";
 import type { FareProduct } from "@/lib/fares/products";
 import { dayKey } from "@/lib/flights/results";
 
@@ -37,6 +38,7 @@ export function TripTypeFareSection({
   adults = 1,
   children = 0,
   infants = 0,
+  companionFareRates,
 }: {
   outbound: Leg;
   pairedReturn: Leg | null;
@@ -46,6 +48,7 @@ export function TripTypeFareSection({
   adults?: number;
   children?: number;
   infants?: number;
+  companionFareRates?: CompanionFareRates;
 }) {
   const [tripType, setTripType] = useState<"one_way" | "round_trip">("one_way");
 
@@ -141,7 +144,7 @@ export function TripTypeFareSection({
         children={children}
         infants={infants}
         title="Choose your fare"
-        subtitle="One-way ticket prices on this flight · child 75% · infant 10% (no seat)"
+        subtitle={`One-way ticket prices on this flight · ${companionRatesNote(companionFareRates)}`}
         emptyHint="This flight has no priced ticket types for this cabin yet."
       />
     </div>

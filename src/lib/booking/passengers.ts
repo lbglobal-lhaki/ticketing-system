@@ -5,33 +5,113 @@ import { EMPTY_MEAL, normaliseMeal } from "@/lib/booking/meals";
 export const PASSENGER_TYPES = ["adult", "child", "infant"] as const;
 export type PassengerType = (typeof PASSENGER_TYPES)[number];
 
-/** Online catalogue rates relative to the adult package fare. */
-export const CHILD_FARE_RATE = 0.75;
-export const INFANT_FARE_RATE = 0.1;
+/**
+ * Child and infant fares as a share of the adult fare, in basis points
+ * (7500 = 75%). Admin-editable on the Pricing & capacity tab; the values
+ * below are the defaults when no setting is stored. (Infant was 10% until
+ * Nov 2026; quotes priced before then keep 10% in their own snapshot.)
+ */
+export type CompanionFareRates = {
+  childRateBps: number;
+  infantRateBps: number;
+};
 
-/** Child fare = 75% of adult (e.g. $1999 → $1499.25). */
-export function childFareCents(adultUnitFareCents: number): number {
-  return Math.round(Math.max(0, adultUnitFareCents) * CHILD_FARE_RATE);
+export const DEFAULT_COMPANION_FARE_RATES: CompanionFareRates = {
+  childRateBps: 7500,
+  infantRateBps: 2500,
+};
+
+/** 0–100% in basis points. */
+export const FARE_RATE_BPS_MAX = 10_000;
+
+function clampBps(bps: number) {
+  const n = Math.round(Number(bps));
+  return Number.isFinite(n) ? Math.min(FARE_RATE_BPS_MAX, Math.max(0, n)) : 0;
 }
 
-/** Infant fare = 10% of adult (e.g. $1999 → $199.90). */
-export function infantFareCents(adultUnitFareCents: number): number {
-  return Math.round(Math.max(0, adultUnitFareCents) * INFANT_FARE_RATE);
+/** Normalise rates from settings / a quote row; missing values use the defaults. */
+export function companionRates(input?: {
+  childRateBps?: number | null;
+  infantRateBps?: number | null;
+  childFareRateBps?: number | null;
+  infantFareRateBps?: number | null;
+} | null): CompanionFareRates {
+  const child = input?.childRateBps ?? input?.childFareRateBps;
+  const infant = input?.infantRateBps ?? input?.infantFareRateBps;
+  return {
+    childRateBps: clampBps(child ?? DEFAULT_COMPANION_FARE_RATES.childRateBps),
+    infantRateBps: clampBps(infant ?? DEFAULT_COMPANION_FARE_RATES.infantRateBps),
+  };
 }
 
-/** Stamp child 75% / infant 10% of the adult unit onto companion rows. */
+/** "75%", "12.5%". */
+export function formatRateBps(bps: number): string {
+  const pct = clampBps(bps) / 100;
+  return `${Number.isInteger(pct) ? pct : pct.toFixed(2).replace(/0+$/, "")}%`;
+}
+
+/** e.g. "child 75% · infant 10% (no seat)" for fare-list subtitles. */
+export function companionRatesNote(rates: CompanionFareRates = DEFAULT_COMPANION_FARE_RATES) {
+  return `child ${formatRateBps(rates.childRateBps)} · infant ${formatRateBps(rates.infantRateBps)} (no seat)`;
+}
+
+function shareOf(adultUnitFareCents: number, bps: number) {
+  return Math.round((Math.max(0, adultUnitFareCents) * clampBps(bps)) / 10_000);
+}
+
+/** Child fare = child rate × adult fare (75% of $1999 → $1499.25). */
+export function childFareCents(
+  adultUnitFareCents: number,
+  rates: CompanionFareRates = DEFAULT_COMPANION_FARE_RATES,
+): number {
+  return shareOf(adultUnitFareCents, rates.childRateBps);
+}
+
+/** Infant fare = infant rate × adult fare (10% of $1999 → $199.90). */
+export function infantFareCents(
+  adultUnitFareCents: number,
+  rates: CompanionFareRates = DEFAULT_COMPANION_FARE_RATES,
+): number {
+  return shareOf(adultUnitFareCents, rates.infantRateBps);
+}
+
+/** Stamp the child / infant rate of the adult unit onto companion rows. */
 export function applyCatalogueCompanionFares(
   travellers: TravellerDetail[],
   adultUnitCents: number,
+  rates: CompanionFareRates = DEFAULT_COMPANION_FARE_RATES,
 ): TravellerDetail[] {
   const unit = Math.max(0, adultUnitCents);
   if (unit <= 0) return travellers;
   return travellers.map((t) => {
     if (t.passengerType === "child") {
-      return { ...t, priceCents: childFareCents(unit) };
+      return { ...t, priceCents: childFareCents(unit, rates) };
     }
     if (t.passengerType === "infant") {
-      return { ...t, priceCents: infantFareCents(unit) };
+      return { ...t, priceCents: infantFareCents(unit, rates) };
+    }
+    return t;
+  });
+}
+
+/**
+ * When an admin edits an existing booking, keep the fare each passenger was
+ * actually sold at. Only passengers who are new, or whose type changed, get
+ * the current rates — so changing the rates never re-prices old bookings.
+ */
+export function keepStoredCompanionFares(
+  priced: TravellerDetail[],
+  stored: Array<{ passengerType: string; priceCents: number }>,
+): TravellerDetail[] {
+  return priced.map((t, i) => {
+    const before = stored[i];
+    if (
+      before &&
+      before.passengerType === t.passengerType &&
+      t.passengerType !== "adult" &&
+      before.priceCents > 0
+    ) {
+      return { ...t, priceCents: before.priceCents };
     }
     return t;
   });
@@ -43,6 +123,7 @@ export function partyFareCents(input: {
   adults: number;
   children: number;
   infants: number;
+  rates?: CompanionFareRates;
 }): number {
   const unit = Math.max(0, input.adultUnitFareCents);
   const adults = Math.max(0, Math.floor(input.adults));
@@ -50,8 +131,8 @@ export function partyFareCents(input: {
   const infants = Math.max(0, Math.floor(input.infants));
   return (
     unit * adults +
-    childFareCents(unit) * children +
-    infantFareCents(unit) * infants
+    childFareCents(unit, input.rates) * children +
+    infantFareCents(unit, input.rates) * infants
   );
 }
 
@@ -146,8 +227,20 @@ export const CHILD_MAX_AGE_YEARS = 12;
 export const CHILD_AGE_RANGE_LABEL = `${INFANT_MAX_AGE_YEARS}–${CHILD_MAX_AGE_YEARS - 1}`;
 
 export const ADULT_AGE_HINT = `${CHILD_MAX_AGE_YEARS}+ years · full fare`;
-export const CHILD_AGE_HINT = `${CHILD_AGE_RANGE_LABEL} years · 75% of adult fare · seat`;
-export const INFANT_AGE_HINT = `Under ${INFANT_MAX_AGE_YEARS} years · 10% of adult fare · no seat`;
+
+/** Age hint with the live child rate, e.g. "2–11 years · 75% of adult fare · seat". */
+export function childAgeHint(rates: CompanionFareRates = DEFAULT_COMPANION_FARE_RATES) {
+  return `${CHILD_AGE_RANGE_LABEL} years · ${formatRateBps(rates.childRateBps)} of adult fare · seat`;
+}
+
+/** Age hint with the live infant rate, e.g. "Under 2 years · 10% of adult fare · no seat". */
+export function infantAgeHint(rates: CompanionFareRates = DEFAULT_COMPANION_FARE_RATES) {
+  return `Under ${INFANT_MAX_AGE_YEARS} years · ${formatRateBps(rates.infantRateBps)} of adult fare · no seat`;
+}
+
+/** Search form hints: ages only, since the rates are shown on the fare pages. */
+export const CHILD_AGE_HINT = `${CHILD_AGE_RANGE_LABEL} years · seat`;
+export const INFANT_AGE_HINT = `Under ${INFANT_MAX_AGE_YEARS} years · no seat`;
 
 function pad2(n: number) {
   return String(n).padStart(2, "0");

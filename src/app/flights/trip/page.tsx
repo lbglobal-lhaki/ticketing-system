@@ -3,6 +3,8 @@ import { notFound } from "next/navigation";
 import { FareComparisonRow } from "@/components/fares/FareComparisonRow";
 import { SelectedFlightSummary } from "@/components/fares/SelectedFlightSummary";
 import { getBrand } from "@/lib/branding";
+import { companionRatesNote } from "@/lib/booking/passengers";
+import { getCompanionFareRates } from "@/lib/settings";
 import { prisma } from "@/lib/db";
 import { fareProductsForCustomer } from "@/lib/fares/customerPrice";
 import { listTicketTypeBaggageAllocations } from "@/lib/fares/baggageAllowance.server";
@@ -72,7 +74,10 @@ export default async function TripReviewPage({
     seatsByCabin(outbound.fareReleases)[cabinClass].remainingSeats < 1 ||
     seatsByCabin(returnFlight.fareReleases)[cabinClass].remainingSeats < 1;
 
-  const allocations = await listTicketTypeBaggageAllocations();
+  const [allocations, companionFareRates] = await Promise.all([
+    listTicketTypeBaggageAllocations(),
+    getCompanionFareRates(),
+  ]);
   const products = fareProductsForCustomer({
     cabinClass,
     releases: outbound.fareReleases,
@@ -137,7 +142,7 @@ export default async function TripReviewPage({
             children={children}
             infants={infants}
             title="Choose your round-trip fare"
-            subtitle="Ticket prices for both legs · child 75% · infant 10% (no seat)"
+            subtitle={`Ticket prices for both legs · ${companionRatesNote(companionFareRates)}`}
             emptyHint="This flight has no priced ticket types for this cabin yet."
           />
         </div>

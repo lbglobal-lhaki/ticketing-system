@@ -68,6 +68,8 @@ import { CancelBookingDialog } from "@/components/admin/CancelBookingDialog";
 import { CancellationsAdminPanel } from "@/components/admin/CancellationsAdminPanel";
 import { ExtraBaggageOptionsAdmin } from "@/components/admin/ExtraBaggageOptionsAdmin";
 import { PassengerListAdminPanel } from "@/components/admin/PassengerListAdminPanel";
+import { AuditLogAdminPanel } from "@/components/admin/AuditLogAdminPanel";
+import type { AuditRow } from "@/lib/audit/auditFormat";
 import type { ExtraBaggageOptionRow } from "@/lib/booking/extraBaggage";
 import type {
   ManifestSector,
@@ -103,6 +105,8 @@ import {
 import {
   childFareCents,
   infantFareCents,
+  companionRates,
+  formatRateBps,
   partyFareCents,
 } from "@/lib/booking/passengers";
 import {
@@ -258,7 +262,8 @@ type Tab =
   | "invoices"
   | "cargo"
   | "settings"
-  | "deleted";
+  | "deleted"
+  | "audit";
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "analytics", label: "Analytics" },
@@ -271,6 +276,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "cargo", label: "Cargo" },
   { id: "settings", label: "Pricing & capacity" },
   { id: "deleted", label: "Deleted" },
+  { id: "audit", label: "Audit log" },
 ];
 
 /**
@@ -282,7 +288,7 @@ const NAV_GROUPS: { label: string; ids: Tab[] }[] = [
   { label: "Overview", ids: ["analytics"] },
   { label: "Inventory", ids: ["flights", "form"] },
   { label: "Sales", ids: ["bookings", "cancellations", "passengers", "invoices"] },
-  { label: "Operations", ids: ["cargo", "settings", "deleted"] },
+  { label: "Operations", ids: ["cargo", "settings", "deleted", "audit"] },
 ];
 
 /** Page heading + one-line explainer per section. */
@@ -330,6 +336,11 @@ const PAGE_META: Record<Tab, { title: string; description: string }> = {
     title: "Pricing & capacity",
     description:
       "Seat surcharges, extra baggage prices, cargo rates, and the payload passengers and freight share.",
+  },
+  audit: {
+    title: "Audit log",
+    description:
+      "Who changed what, when, and from which IP address. Read-only.",
   },
   deleted: {
     title: "Deleted",
@@ -685,6 +696,7 @@ export function AdminDashboard({
   passengerManifest = null,
   manifestMonths = [],
   manifestSectors = [],
+  auditRows = [],
   analytics,
   settings,
   adminRole = "admin",
@@ -709,6 +721,8 @@ export function AdminDashboard({
   passengerManifest?: PassengerManifest | null;
   manifestMonths?: string[];
   manifestSectors?: ManifestSector[];
+  /** Loaded only on the Audit log tab (full admin). */
+  auditRows?: AuditRow[];
   analytics: SystemAnalytics;
   settings: AdminSiteSettings;
   adminRole?: AdminRole;
@@ -1208,9 +1222,12 @@ export function AdminDashboard({
     walkInOutboundFlight,
     walkInCabin,
   ]);
-  const walkInChildPriceAud = (childFareCents(walkInAdultUnitCents) / 100).toFixed(2);
+  const companionFareRates = companionRates(settings);
+  const walkInChildPriceAud = (
+    childFareCents(walkInAdultUnitCents, companionFareRates) / 100
+  ).toFixed(2);
   const walkInInfantPriceAud = (
-    infantFareCents(walkInAdultUnitCents) / 100
+    infantFareCents(walkInAdultUnitCents, companionFareRates) / 100
   ).toFixed(2);
   const walkInPartyTotalCents = partyFareCents({
     adultUnitFareCents: walkInAdultUnitCents,
@@ -2786,8 +2803,9 @@ export function AdminDashboard({
                   canChangeCount
                   priceMode="auto"
                   autoPriceAud={walkInChildPriceAud}
+                  autoRateBps={companionFareRates.childRateBps}
                   fieldErrors={walkInSticky.fieldErrors}
-                  description="Children get a seat at 75% of the adult fare. Date of birth is required — 2–11 years old on the departure date."
+                  description={`Children get a seat at ${formatRateBps(companionFareRates.childRateBps)} of the adult fare. Date of birth is required — 2–11 years old on the departure date.`}
                 />
                 <PassengerGroupFields
                   type="infant"
@@ -2797,8 +2815,9 @@ export function AdminDashboard({
                   canChangeCount
                   priceMode="auto"
                   autoPriceAud={walkInInfantPriceAud}
+                  autoRateBps={companionFareRates.infantRateBps}
                   fieldErrors={walkInSticky.fieldErrors}
-                  description={`Infants get a ticket at 10% of the adult fare but no seat. ${INFANT_BAGGAGE_POLICY} Date of birth is required — under 2 years on the departure date.`}
+                  description={`Infants get a ticket at ${formatRateBps(companionFareRates.infantRateBps)} of the adult fare but no seat. ${INFANT_BAGGAGE_POLICY} Date of birth is required — under 2 years on the departure date.`}
                 />
                 <p className="text-sm text-muted">
                   Seats (adults + children):{" "}
@@ -2824,8 +2843,8 @@ export function AdminDashboard({
                       <span className="text-xs">
                         {" "}
                         ({formatAud(walkInAdultUnitCents)} adult ·{" "}
-                        {formatAud(childFareCents(walkInAdultUnitCents))} child ·{" "}
-                        {formatAud(infantFareCents(walkInAdultUnitCents))}{" "}
+                        {formatAud(childFareCents(walkInAdultUnitCents, companionFareRates))} child ·{" "}
+                        {formatAud(infantFareCents(walkInAdultUnitCents, companionFareRates))}{" "}
                         infant)
                       </span>
                     </>
@@ -3390,6 +3409,10 @@ export function AdminDashboard({
         </div>
       )}
 
+      {tab === "audit" && canAccessAdminTab(adminRole, "audit") && (
+        <AuditLogAdminPanel rows={auditRows} />
+      )}
+
       {tab === "passengers" && (
         passengerManifest ? (
           <PassengerListAdminPanel
@@ -3471,6 +3494,7 @@ export function AdminDashboard({
             }`,
           }}
           flightOptions={bookingEditFlightOptions}
+          companionFareRates={companionFareRates}
           onClose={() => setEditingBookingId(null)}
         />
       )}

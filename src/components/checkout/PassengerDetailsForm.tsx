@@ -6,9 +6,10 @@ import { FieldError, labeledControlClass } from "@/components/forms/FieldError";
 import { useStickyAction } from "@/components/forms/useStickyAction";
 import {
   ADULT_AGE_HINT,
-  CHILD_AGE_HINT,
   CHILD_AGE_RANGE_LABEL,
-  INFANT_AGE_HINT,
+  childAgeHint,
+  infantAgeHint,
+  type CompanionFareRates,
   INFANT_MAX_AGE_YEARS,
   childFareCents,
   infantFareCents,
@@ -65,6 +66,8 @@ type PassengerDetailsFormProps = {
   baggageOptions?: ExtraBaggageOptionRow[];
   /** Round trip charges extra baggage once per flight. */
   roundTrip?: boolean;
+  /** Admin-set child / infant rates; the server re-prices with the same. */
+  companionFareRates?: CompanionFareRates;
   /** Outbound departure — child/infant age is calculated on this date. */
   ageOnIso?: string;
   error?: string | null;
@@ -164,6 +167,7 @@ export function PassengerDetailsForm({
   initialSpecialAssistance,
   baggageOptions = [],
   roundTrip = false,
+  companionFareRates,
   ageOnIso,
   error: errorProp,
 }: PassengerDetailsFormProps) {
@@ -174,8 +178,8 @@ export function PassengerDetailsForm({
   const error = sticky.formError ?? errorProp;
   const seatCap = Math.min(9, Math.max(1, maxSeats));
   const unit = Math.max(0, unitAdultFareCents);
-  const childUnit = childFareCents(unit);
-  const infantUnit = infantFareCents(unit);
+  const childUnit = childFareCents(unit, companionFareRates);
+  const infantUnit = infantFareCents(unit, companionFareRates);
 
   const [adultRows, setAdultRows] = useState<DraftRow[]>(() =>
     seedRows(
@@ -205,8 +209,9 @@ export function PassengerDetailsForm({
         adults,
         children: childrenN,
         infants: infantsN,
+        rates: companionFareRates,
       }),
-    [unit, adults, childrenN, infantsN],
+    [unit, adults, childrenN, infantsN, companionFareRates],
   );
   // Preview only. The server re-prices every pick from the live options.
   const baggageCents = useMemo(
@@ -311,7 +316,7 @@ export function PassengerDetailsForm({
           />
           <PartyStepper
             label="Child"
-            hint={CHILD_AGE_HINT}
+            hint={childAgeHint(companionFareRates)}
             priceLabel={formatAud(childUnit)}
             value={childrenN}
             min={0}
@@ -321,7 +326,7 @@ export function PassengerDetailsForm({
           />
           <PartyStepper
             label="Infant"
-            hint={INFANT_AGE_HINT}
+            hint={infantAgeHint(companionFareRates)}
             priceLabel={formatAud(infantUnit)}
             value={infantsN}
             min={0}

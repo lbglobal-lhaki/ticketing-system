@@ -8,7 +8,7 @@ import {
   retryOnUniqueConflict,
 } from "@/lib/booking/documentIds";
 import { prisma } from "@/lib/db";
-import { getSeatRates } from "@/lib/settings";
+import { getCompanionFareRates, getSeatRates } from "@/lib/settings";
 import {
   buildRouteLabel,
   computeInvoiceTotals,
@@ -42,6 +42,7 @@ import {
 import {
   allocatesSeat,
   childFareCents,
+  companionRates,
   infantFareCents,
   parseDateOfBirth,
   partyFareCents,
@@ -304,11 +305,13 @@ export async function createPriceQuote(input: {
     return { ok: false as const, error: "Not enough seats on the return flight" };
   }
 
+  const rates = await getCompanionFareRates();
   const totalCents = partyFareCents({
     adultUnitFareCents: unitAdultFareCents,
     adults,
     children,
     infants,
+    rates,
   });
   const expiresAt = new Date(Date.now() + getQuoteTtlMinutes() * 60 * 1000);
 
@@ -355,6 +358,8 @@ export async function createPriceQuote(input: {
             outboundPriceCents: outboundCents,
             returnPriceCents: returnCents,
             unitAdultFareCents,
+            childFareRateBps: rates.childRateBps,
+            infantFareRateBps: rates.infantRateBps,
             adultCount: adults,
             childCount: children,
             infantCount: infants,
@@ -642,11 +647,12 @@ export async function confirmBooking(input: {
             else if (i < adultsN + childrenN) type = "child";
             else type = "infant";
           }
+          const quoteRates = companionRates(quote);
           const priceCents =
             type === "child"
-              ? childFareCents(unit)
+              ? childFareCents(unit, quoteRates)
               : type === "infant"
-                ? infantFareCents(unit)
+                ? infantFareCents(unit, quoteRates)
                 : 0;
           if (d) {
             let dateOfBirth: Date | null = null;

@@ -1,5 +1,5 @@
 /**
- * Online party fare math + quote/booking path for child 75% / infant 10%.
+ * Online party fare math + quote/booking path for child 75% / infant 25%.
  * Run: npx tsx scripts/smoke-online-party-fares.ts
  */
 import "dotenv/config";
@@ -13,8 +13,7 @@ import {
   makeTicketNumber,
 } from "../src/lib/branding";
 import {
-  CHILD_FARE_RATE,
-  INFANT_FARE_RATE,
+  DEFAULT_COMPANION_FARE_RATES,
   childFareCents,
   infantFareCents,
   partyFareCents,
@@ -52,14 +51,14 @@ async function main() {
   let quoteId = "";
 
   try {
-    console.log("\n== Online party fares (child 75% / infant 10%) ==\n");
+    console.log("\n== Online party fares (child 75% / infant 25%) ==\n");
 
     console.log("0) Fare math");
-    assert(CHILD_FARE_RATE === 0.75, "child rate 75%");
-    assert(INFANT_FARE_RATE === 0.1, "infant rate 10%");
+    assert(DEFAULT_COMPANION_FARE_RATES.childRateBps === 7500, "default child rate 75%");
+    assert(DEFAULT_COMPANION_FARE_RATES.infantRateBps === 2500, "default infant rate 25%");
     const adultRt = 199_900; // $1999.00
     assert(childFareCents(adultRt) === 149_925, "child $1499.25 from $1999");
-    assert(infantFareCents(adultRt) === 19_990, "infant $199.90 from $1999");
+    assert(infantFareCents(adultRt) === 49_975, "infant $499.75 from $1999");
     assert(
       partyFareCents({
         adultUnitFareCents: adultRt,
@@ -67,7 +66,7 @@ async function main() {
         children: 1,
         infants: 1,
       }) ===
-        199_900 + 149_925 + 19_990,
+        199_900 + 149_925 + 49_975,
       "1A+1C+1I party total",
     );
     assert(seatedCountFromMix(2, 1) === 3, "seats = adults + children");
@@ -160,7 +159,7 @@ async function main() {
       infants: 1,
     });
     assert(
-      grownTotal === 199_900 * 2 + 149_925 + 19_990,
+      grownTotal === 199_900 * 2 + 149_925 + 49_975,
       "adding adult on passengers step recalculates party total",
     );
 
@@ -413,7 +412,7 @@ async function main() {
       (p) => p.passengerType === "infant",
     );
     assert(childPax?.priceCents === 149_925, "child price persisted");
-    assert(infantPax?.priceCents === 19_990, "infant price persisted");
+    assert(infantPax?.priceCents === 49_975, "infant price persisted");
     assert(infantPax?.allocatesSeat === false, "infant allocatesSeat false");
 
     console.log("4) Documents include child/infant");

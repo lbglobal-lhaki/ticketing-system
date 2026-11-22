@@ -1,5 +1,7 @@
 "use server";
 
+import { diffFields, recordAudit } from "@/lib/audit/auditLog";
+import { getCompanionFareRates } from "@/lib/settings";
 import { requireAdmin } from "@/lib/adminAuth";
 
 import { isRedirectError } from "next/dist/client/components/redirect-error";
@@ -42,6 +44,7 @@ import {
 import {
   allocatesSeat,
   applyCatalogueCompanionFares,
+  keepStoredCompanionFares,
   assertChildInfantAges,
   parseCompanionTravellersResult,
   partyFareCents,
@@ -521,13 +524,15 @@ export async function createWalkInBookingAction(
     }
 
     // Adults (primary + extras) use one adult package each (OW or full RT).
-    // Children are 75% of that unit; infants 10% (no seat) — same as online.
+    // Children / infants use the admin-set rates of that unit — same as online.
+    const companionFareRates = await getCompanionFareRates();
     const adultSeatCount = 1 + companions.adults.length;
     const catalogueFareCents = partyFareCents({
       adultUnitFareCents: unitAdultFareCents,
       adults: adultSeatCount,
       children: companions.children.length,
       infants: companions.infants.length,
+      rates: companionFareRates,
     });
     const flightFareCents = usingCustomPrice
       ? (customTotalCents as number)
@@ -630,6 +635,7 @@ export async function createWalkInBookingAction(
       const pricedCompanions = applyCatalogueCompanionFares(
         companions.all,
         unitAdultFareCents,
+        companionFareRates,
       );
       const allPassengers: TravellerDetail[] = [
         {
@@ -769,6 +775,13 @@ export async function createWalkInBookingAction(
     // Do not auto-email travel docs / invoices on walk-in create — admins
     // often need to edit the documents first, then send from the Invoices tab.
     revalidatePath("/admin");
+    await recordAudit({
+      action: "booking.create_walk_in",
+      entityType: "booking",
+      entityId: created.booking.id,
+      summary: `Walk-in booking ${created.booking.bookingRef} created`,
+      formData,
+    });
     redirect(
       `/admin?tab=bookings&saved=walk-in&ref=${encodeURIComponent(created.booking.bookingRef)}`,
     );
@@ -833,6 +846,7 @@ export async function markBookingPaidAction(formData: FormData) {
   }
 
   revalidatePath("/admin");
+  await recordAudit({ action: "booking.mark_paid", entityType: "booking", formData: formData });
   redirect("/admin?tab=bookings&saved=booking-paid");
 }
 
@@ -864,6 +878,7 @@ export async function reactivateBookingAction(formData: FormData) {
   }
 
   revalidatePath("/admin");
+  await recordAudit({ action: "booking.reactivate", entityType: "booking", formData: formData });
   redirect("/admin?tab=bookings&saved=booking-reactivated");
 }
 
@@ -911,6 +926,7 @@ export async function markBookingUnpaidAction(formData: FormData) {
   });
 
   revalidatePath("/admin");
+  await recordAudit({ action: "booking.mark_unpaid", entityType: "booking", formData: formData });
   redirect("/admin?tab=bookings&saved=booking-unpaid");
 }
 
@@ -1027,6 +1043,7 @@ export async function deleteBookingAction(formData: FormData) {
   );
 
   revalidatePath("/admin");
+  await recordAudit({ action: "booking.delete", entityType: "booking", formData: formData });
   redirect(
     `/admin?tab=bookings&saved=${bookings.length > 1 ? "bookings-deleted" : "booking-deleted"}`,
   );
@@ -1224,6 +1241,26 @@ export async function updateBookingAction(
   const companions = companionsResult.value;
 
   const data = parsed.data;
+  // Snapshot for the audit log, so the record shows what the edit replaced.
+  const auditBefore = await prisma.booking.findUnique({
+    where: { id: data.id },
+    select: {
+      bookingRef: true,
+      passengerName: true,
+      email: true,
+      passengerPhone: true,
+      seatsBooked: true,
+      amountPaidCents: true,
+      extraBaggageKg: true,
+      status: true,
+      flightId: true,
+      returnFlightId: true,
+      passengers: {
+        orderBy: { sortOrder: "asc" },
+        select: { fullName: true, passengerType: true, priceCents: true, passportNumber: true },
+      },
+    },
+  });
   const seatsBooked = 1 + companions.seatedCount;
   if (seatsBooked < 1 || seatsBooked > 9) {
     return formFail(
@@ -1315,9 +1352,18 @@ export async function updateBookingAction(
         booking.passengers.find(
           (p) => p.passengerType === "adult" && p.priceCents > 0,
         )?.priceCents ?? 0;
+      // Passengers already on the booking keep the fare they were sold at;
+      // only new (or re-typed) children / infants get today's rates.
       const pricedPassengers =
         adultUnitCents > 0
-          ? applyCatalogueCompanionFares(allPassengers, adultUnitCents)
+          ? keepStoredCompanionFares(
+              applyCatalogueCompanionFares(
+                allPassengers,
+                adultUnitCents,
+                await getCompanionFareRates(),
+              ),
+              booking.passengers,
+            )
           : allPassengers;
 
       // A sector change already re-held every leg at the new seat count.
@@ -1507,5 +1553,34 @@ export async function updateBookingAction(
   if (refreshed?.invoice?.invoiceNumber) {
     revalidatePath(`/documents/invoice/${refreshed.invoice.invoiceNumber}`);
   }
+  const auditAfter = await prisma.booking.findUnique({
+    where: { id: data.id },
+    select: {
+      passengerName: true,
+      email: true,
+      passengerPhone: true,
+      seatsBooked: true,
+      amountPaidCents: true,
+      extraBaggageKg: true,
+      status: true,
+      flightId: true,
+      returnFlightId: true,
+      passengers: {
+        orderBy: { sortOrder: "asc" },
+        select: { fullName: true, passengerType: true, priceCents: true, passportNumber: true },
+      },
+    },
+  });
+  const bookingChanges = auditAfter ? diffFields(auditBefore ?? {}, auditAfter) : {};
+  await recordAudit({
+    action: "booking.update",
+    entityType: "booking",
+    entityId: data.id,
+    summary: `Booking ${auditBefore?.bookingRef ?? ""} edited${
+      Object.keys(bookingChanges).length ? `: ${Object.keys(bookingChanges).join(", ")}` : " (no changes)"
+    }`,
+    details: { changes: bookingChanges },
+    formData,
+  });
   redirect("/admin?tab=bookings&saved=booking-updated");
 }
