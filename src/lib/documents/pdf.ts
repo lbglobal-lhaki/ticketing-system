@@ -104,6 +104,8 @@ export type HtmlToPdfOptions = {
   headerTemplate?: string;
   footerTemplate?: string;
   margin?: { top?: string; right?: string; bottom?: string; left?: string };
+  /** A4 landscape, for wide tables such as the passenger list. */
+  landscape?: boolean;
 };
 
 /**
@@ -187,6 +189,7 @@ export async function htmlToPdf(
 
     const pdf = await page.pdf({
       format: "A4",
+      landscape: options?.landscape ?? false,
       printBackground: true,
       // With margin chrome, Puppeteer's format + margin must be authoritative;
       // a CSS `@page { margin: 0 }` would otherwise collapse the header box.

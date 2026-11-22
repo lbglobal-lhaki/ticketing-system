@@ -1,5 +1,6 @@
 "use client";
 
+import { trackBusy, useBusyWhile } from "@/components/loading/busyStore";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -150,6 +151,7 @@ export function InvoiceAdminPanel({ invoices }: { invoices: AdminInvoiceRow[] })
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [pending, startTransition] = useTransition();
+  useBusyWhile(pending, "Working on the invoice…");
   // Which specific action is in flight — lets the modal disable every button
   // (no cross-action races) while only the one actually running shows a
   // spinner, instead of all four looking identically "stuck".
@@ -338,7 +340,7 @@ export function InvoiceAdminPanel({ invoices }: { invoices: AdminInvoiceRow[] })
     const fd = new FormData();
     for (const id of ids) fd.append("id", id);
     startTransition(() => {
-      void deleteInvoiceAction(fd);
+      void trackBusy(deleteInvoiceAction(fd), "Deleting invoice…");
     });
   }
 

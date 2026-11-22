@@ -1,5 +1,6 @@
 "use client";
 
+import { trackBusy, useBusyWhile } from "@/components/loading/busyStore";
 import { useMemo, useState, useTransition } from "react";
 import {
   purgeFlightAction,
@@ -111,6 +112,7 @@ function confirmPurge(flights: AdminDeletedFlightRow[]) {
 
 function DeletedFlightsSection({ flights }: { flights: AdminDeletedFlightRow[] }) {
   const [pending, startTransition] = useTransition();
+  useBusyWhile(pending, "Updating deleted records…");
   const ids = useMemo(() => flights.map((f) => f.id), [flights]);
   const bulk = useBulkSelection(ids);
   const selectedFlights = flights.filter((f) => bulk.selected.has(f.id));
@@ -119,7 +121,7 @@ function DeletedFlightsSection({ flights }: { flights: AdminDeletedFlightRow[] }
     const fd = new FormData();
     for (const id of rows) fd.append("id", id);
     startTransition(() => {
-      void action(fd);
+      void trackBusy(action(fd), "Updating deleted flights…");
     });
   }
 
@@ -280,6 +282,7 @@ export function DeletedRecordsPanel({
   const [snapshots, setSnapshots] = useState<Record<string, unknown>>({});
   const [snapshotError, setSnapshotError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
+  useBusyWhile(pending, "Updating deleted records…");
   const [snapshotPending, startSnapshotTransition] = useTransition();
 
   function toggleDetails(id: string) {
@@ -340,7 +343,7 @@ export function DeletedRecordsPanel({
     const fd = new FormData();
     for (const id of ids) fd.append("id", id);
     startTransition(() => {
-      void purgeDeletedRecordAction(fd);
+      void trackBusy(purgeDeletedRecordAction(fd), "Deleting permanently…");
     });
   }
 

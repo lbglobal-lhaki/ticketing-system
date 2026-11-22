@@ -1,5 +1,6 @@
 "use client";
 
+import { useBusyWhile } from "@/components/loading/busyStore";
 import { useCallback, useMemo, useState, useTransition } from "react";
 import { StripePaymentFields } from "@/components/StripePaymentFields";
 import {
@@ -51,6 +52,7 @@ export function BaggagePurchasePanel({
   const [started, setStarted] = useState<Started | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
+  useBusyWhile(pending, "Processing your baggage request…");
   const [billing, setBilling] = useState({ line1: "", city: "", state: "", postal: "", country: "AU" });
 
   const buyable = passengers.filter((p) => !p.existing);

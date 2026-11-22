@@ -1,5 +1,6 @@
 "use client";
 
+import { useBusyWhile } from "@/components/loading/busyStore";
 import { useFormStatus } from "react-dom";
 
 export function BookSubmitButton({
@@ -12,6 +13,7 @@ export function BookSubmitButton({
   className?: string;
 }) {
   const { pending } = useFormStatus();
+  useBusyWhile(pending, "Securing your fare…");
 
   return (
     <button

@@ -1,5 +1,6 @@
 "use client";
 
+import { useBusyWhile } from "@/components/loading/busyStore";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import {
   deleteCargoEmailNoticeAction,
@@ -29,6 +30,7 @@ export function CargoEmailNotices({
   parcelNumber?: string;
 }) {
   const [pending, startTransition] = useTransition();
+  useBusyWhile(pending, "Sending email…");
   const [notices, setNotices] = useState<AdminCargoEmailNotice[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);

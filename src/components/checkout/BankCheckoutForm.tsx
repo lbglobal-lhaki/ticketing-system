@@ -1,5 +1,6 @@
 "use client";
 
+import { useBusyWhile } from "@/components/loading/busyStore";
 import Link from "next/link";
 import { useActionState } from "react";
 import { payWithBankTransferAction } from "@/lib/actions/payment";
@@ -47,6 +48,7 @@ export function BankCheckoutForm({
     payWithBankTransferAction,
     null,
   );
+  useBusyWhile(pending, "Confirming your booking…");
 
   const seatsBooked = Math.min(
     Math.max(1, initialPassenger.seatsBooked ?? 1),

@@ -1,5 +1,6 @@
 "use client";
 
+import { useBusyWhile } from "@/components/loading/busyStore";
 import Link from "next/link";
 import { useState, useTransition } from "react";
 import { emailMyBankInvoiceAction } from "@/lib/actions/customerInvoice";
@@ -21,6 +22,7 @@ export function InvoiceDeliveryActions({
   initialEmailed = null,
 }: InvoiceDeliveryActionsProps) {
   const [pending, startTransition] = useTransition();
+  useBusyWhile(pending, "Emailing your invoice…");
   const [feedback, setFeedback] = useState<{
     type: "ok" | "err";
     text: string;

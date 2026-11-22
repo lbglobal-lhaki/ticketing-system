@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { DatePicker } from "@/components/DatePicker";
+import { startBusy } from "@/components/loading/busyStore";
 import type { AirportOption } from "@/lib/format";
 import {
   ADULT_AGE_HINT,
@@ -9,6 +10,15 @@ import {
   INFANT_AGE_HINT,
 } from "@/lib/booking/passengers";
 import { INFANT_BAGGAGE_POLICY } from "@/lib/fares/baggageAllowance";
+
+/**
+ * The search is a plain GET form (full page load), so there is no pending
+ * state to follow: show the overlay until the browser leaves this page. A page
+ * restored from the back/forward cache clears it (see LoadingOverlay).
+ */
+function showSearching() {
+  startBusy("Finding your flights…");
+}
 
 function defaultDate(offsetDays: number): string {
   const d = new Date();
@@ -135,7 +145,7 @@ export function SearchForm({
 
   if (isPanel) {
     return (
-      <form id="search" action="/" method="get" className="relative z-40 space-y-5 overflow-visible">
+      <form id="search" action="/" method="get" onSubmit={showSearching} className="relative z-40 space-y-5 overflow-visible">
         <div className="flex flex-wrap gap-6" role="radiogroup" aria-label="Trip type">
           {(
             [
@@ -375,6 +385,7 @@ export function SearchForm({
       id="search"
       action="/"
       method="get"
+      onSubmit={showSearching}
       className={
         isHero
           ? "glass-panel space-y-6 rounded-2xl p-5 shadow-[0_24px_60px_rgba(15,23,42,0.18)] sm:p-7"

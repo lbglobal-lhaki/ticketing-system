@@ -1,7 +1,9 @@
 import type { Metadata, Viewport } from "next";
 import { Geist_Mono, Manrope, Syne } from "next/font/google";
 import { SiteHeaderShell } from "@/components/SiteHeaderShell";
+import { Suspense } from "react";
 import { NavigationProgress } from "@/components/NavigationProgress";
+import { LoadingOverlay } from "@/components/loading/LoadingOverlay";
 import { getBrand } from "@/lib/branding";
 import "./globals.css";
 
@@ -51,6 +53,10 @@ export default function RootLayout({
         <NavigationProgress />
         <SiteHeaderShell />
         <div className="flex flex-1 flex-col">{children}</div>
+        {/* Reads the URL to know when a navigation has landed. */}
+        <Suspense fallback={null}>
+          <LoadingOverlay />
+        </Suspense>
       </body>
     </html>
   );

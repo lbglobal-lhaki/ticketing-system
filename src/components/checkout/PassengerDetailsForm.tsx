@@ -461,6 +461,7 @@ export function PassengerDetailsForm({
         <SubmitButton
           pending={sticky.pending}
           pendingLabel="Saving…"
+          busyLabel="Saving passenger details…"
           className="btn-cta min-h-12 px-10 text-sm disabled:cursor-not-allowed disabled:opacity-70"
         >
           {CUSTOMER_SEAT_SELECTION_ENABLED

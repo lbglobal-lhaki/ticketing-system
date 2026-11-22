@@ -7,31 +7,38 @@ import {
   hasSpecialAssistance,
 } from "@/lib/booking/specialAssistance";
 import {
+  buildManifestOverview,
   currentMonthKey,
   monthRange,
   parseSectorKey,
   sectorKey,
   type ManifestFlight,
+  type ManifestOverview,
   type ManifestRow,
   type ManifestSector,
+  type PassengerKind,
   type PassengerManifest,
 } from "@/lib/booking/passengerManifest.shared";
 
 export * from "@/lib/booking/passengerManifest.shared";
 
 /**
- * Monthly passenger list (Passenger lists tab + CSV export).
+ * Monthly passenger lists (Passenger lists tab + PDF export).
  *
- * A passenger is on a sector's list when their booking flies that sector in
- * the chosen month, as the outbound leg or as the return leg. Only live
- * bookings count: confirmed, plus unpaid bank transfers whose seats are still
- * held (flagged). Cancelled and expired bookings are left out.
+ * A passenger is on a flight's list when their booking flies it, as the
+ * outbound leg or as the return leg. Only live bookings count: confirmed,
+ * plus unpaid bank transfers whose seats are still held (flagged). Cancelled
+ * and expired bookings are left out.
  *
  * Flight times are stored as the airport's wall clock in UTC fields, so the
  * month is a plain UTC calendar month.
  */
 
 const LIVE_STATUSES = ["confirmed", "pending_payment"] as const;
+
+function passengerKind(type: string): PassengerKind {
+  return type === "child" || type === "infant" ? type : "adult";
+}
 
 /** Every sector that has (or had) a departure, e.g. PER-PBH and PBH-PER. */
 export async function listManifestSectors(): Promise<ManifestSector[]> {
@@ -62,23 +69,25 @@ export async function listManifestMonths(): Promise<string[]> {
   return out.reverse();
 }
 
+/**
+ * One month's list. `sector` is "PER-PBH"-style; anything else (including
+ * "all" or nothing) means every sector.
+ */
 export async function loadPassengerManifest(input: {
   month: string | null | undefined;
   sector: string | null | undefined;
 }): Promise<PassengerManifest> {
   const range = monthRange(input.month) ?? monthRange(currentMonthKey())!;
   const sector = parseSectorKey(input.sector);
-  if (!sector) return { month: range.month, sector: null, flights: [], rows: [] };
 
   const flights = await prisma.flight.findMany({
     where: {
       deletedAt: null,
-      origin: sector.origin,
-      destination: sector.destination,
+      ...(sector ? { origin: sector.origin, destination: sector.destination } : {}),
       departureAt: { gte: range.start, lt: range.end },
     },
-    select: { id: true, flightNumber: true, departureAt: true, totalSeats: true },
-    orderBy: { departureAt: "asc" },
+    select: { id: true, flightNumber: true, origin: true, destination: true, departureAt: true, totalSeats: true },
+    orderBy: [{ departureAt: "asc" }, { flightNumber: "asc" }],
   });
   if (flights.length === 0) return { month: range.month, sector, flights: [], rows: [] };
 
@@ -101,9 +110,29 @@ export async function loadPassengerManifest(input: {
       passengerPhone: true,
       passportNumber: true,
       nationality: true,
-      seatsBooked: true,
       specialAssistance: true,
-      passengers: { orderBy: { sortOrder: "asc" } },
+      passengers: {
+        orderBy: { sortOrder: "asc" },
+        select: {
+          bookingRef: true,
+          ticketNumber: true,
+          returnTicketNumber: true,
+          fullName: true,
+          passengerType: true,
+          dateOfBirth: true,
+          passportNumber: true,
+          nationality: true,
+          phone: true,
+          email: true,
+          seatOutbound: true,
+          seatReturn: true,
+          mealPreference: true,
+          mealAllergies: true,
+          mealNote: true,
+          extraBaggageKg: true,
+          extraBaggageLabel: true,
+        },
+      },
     },
     orderBy: { createdAt: "asc" },
   });
@@ -125,6 +154,8 @@ export async function loadPassengerManifest(input: {
       const base = {
         flightId,
         flightNumber: flight.flightNumber,
+        origin: flight.origin,
+        destination: flight.destination,
         departureAt: flight.departureAt.toISOString(),
         leg,
         bookingId: b.id,
@@ -140,6 +171,7 @@ export async function loadPassengerManifest(input: {
           passengerRef: b.bookingRef,
           ticketNumber: b.ticketNumber,
           passengerName: b.passengerName,
+          passengerKind: "adult",
           passengerType: "Adult",
           dateOfBirth: null,
           passportNumber: b.passportNumber,
@@ -148,7 +180,11 @@ export async function loadPassengerManifest(input: {
           email: b.email,
           seat: "",
           meal: "",
+          mealPreference: "",
+          mealAllergies: "",
+          mealNote: "",
           extraBaggage: "",
+          extraBaggageKg: 0,
         });
         continue;
       }
@@ -159,6 +195,7 @@ export async function loadPassengerManifest(input: {
           ticketNumber:
             leg === "return" ? p.returnTicketNumber || p.ticketNumber : p.ticketNumber,
           passengerName: p.fullName,
+          passengerKind: passengerKind(p.passengerType),
           passengerType: passengerTypeLabel(p.passengerType),
           dateOfBirth: p.dateOfBirth?.toISOString().slice(0, 10) ?? null,
           passportNumber: p.passportNumber,
@@ -166,9 +203,13 @@ export async function loadPassengerManifest(input: {
           // Companions rarely give contact details; fall back to the booker's.
           phone: p.phone || (i === 0 ? b.passengerPhone : ""),
           email: p.email || (i === 0 ? b.email : ""),
-          seat: leg === "return" ? p.seatReturn : p.seatOutbound,
+          seat: (leg === "return" ? p.seatReturn : p.seatOutbound) ?? "",
           meal: formatMeal(p),
+          mealPreference: p.mealPreference ?? "",
+          mealAllergies: p.mealAllergies ?? "",
+          mealNote: p.mealNote ?? "",
           extraBaggage: extraBaggageText(p),
+          extraBaggageKg: Math.max(0, p.extraBaggageKg ?? 0),
         });
       });
     }
@@ -186,12 +227,44 @@ export async function loadPassengerManifest(input: {
     return {
       id: f.id,
       flightNumber: f.flightNumber,
+      origin: f.origin,
+      destination: f.destination,
       departureAt: f.departureAt.toISOString(),
       totalSeats: f.totalSeats,
       passengerCount: onFlight.length,
-      seatedCount: onFlight.filter((r) => r.passengerType !== "Infant").length,
+      seatedCount: onFlight.filter((r) => r.passengerKind !== "infant").length,
     };
   });
 
   return { month: range.month, sector, flights: flightSummaries, rows };
+}
+
+/**
+ * "All lists" overview: every month × sector with counts. Two queries, and
+ * only passenger types are read, so it stays light as history grows.
+ */
+export async function loadManifestOverview(): Promise<ManifestOverview> {
+  const flights = await prisma.flight.findMany({
+    where: { deletedAt: null },
+    select: { id: true, origin: true, destination: true, departureAt: true, totalSeats: true },
+  });
+  if (flights.length === 0) return { sectors: [], months: [] };
+  const bookings = await prisma.booking.findMany({
+    where: { status: { in: [...LIVE_STATUSES] } },
+    select: {
+      status: true,
+      flightId: true,
+      returnFlightId: true,
+      passengers: { select: { passengerType: true } },
+    },
+  });
+  return buildManifestOverview(
+    flights,
+    bookings.map((b) => ({
+      status: b.status,
+      flightId: b.flightId,
+      returnFlightId: b.returnFlightId,
+      passengerTypes: b.passengers.map((p) => p.passengerType),
+    })),
+  );
 }

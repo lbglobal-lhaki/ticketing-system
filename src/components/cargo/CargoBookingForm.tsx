@@ -872,6 +872,7 @@ export function CargoBookingForm({
         <SubmitButton
           pending={sticky.pending}
           pendingLabel="Submitting…"
+          busyLabel="Sending your cargo booking…"
           disabled={!selected || quoteCents <= 0 || overCapacity}
           className="btn-cta min-h-12 w-full px-10 text-sm disabled:cursor-not-allowed disabled:opacity-70 sm:w-auto"
         >

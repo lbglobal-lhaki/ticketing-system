@@ -1,5 +1,5 @@
 import { PageLoading } from "@/components/PageLoading";
 
 export default function Loading() {
-  return <PageLoading label="Loading cart…" />;
+  return <PageLoading label="Opening your cart…" />;
 }

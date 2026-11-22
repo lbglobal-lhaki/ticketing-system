@@ -211,7 +211,7 @@ export function SeatSelectionForm({
         </p>
       ) : null}
 
-      <SubmitButton className="btn-cta min-h-12 w-full px-5 py-3">
+      <SubmitButton className="btn-cta min-h-12 w-full px-5 py-3" busyLabel="Saving your seats…">
         Continue to payment
       </SubmitButton>
     </form>

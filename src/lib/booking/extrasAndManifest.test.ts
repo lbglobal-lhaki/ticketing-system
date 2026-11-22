@@ -10,12 +10,7 @@ import {
   type ExtraBaggageOptionRow,
 } from "@/lib/booking/extraBaggage";
 import { formatMeal, normaliseMeal, MEAL_ALLERGIES_MAX } from "@/lib/booking/meals";
-import {
-  manifestToCsv,
-  monthRange,
-  parseSectorKey,
-  type ManifestRow,
-} from "@/lib/booking/passengerManifest.shared";
+import { monthRange, parseSectorKey } from "@/lib/booking/passengerManifest.shared";
 import {
   CARGO_DESCRIPTION_REQUIRED_MESSAGE,
   cargoBookingSchema,
@@ -120,49 +115,7 @@ test("monthRange and parseSectorKey reject malformed input", () => {
   assert.equal(parseSectorKey("PER;DROP"), null);
 });
 
-const row = (over: Partial<ManifestRow> = {}): ManifestRow => ({
-  flightId: "f1",
-  flightNumber: "KB 451",
-  departureAt: "2026-11-20T08:30:00.000Z",
-  leg: "outbound",
-  bookingId: "b1",
-  bookingRef: "LB1001",
-  passengerRef: "LB1001",
-  ticketNumber: "1234567890",
-  bookingStatus: "confirmed",
-  paymentMethod: "card",
-  passengerName: "Pema Dorji",
-  passengerType: "Adult",
-  dateOfBirth: null,
-  passportNumber: "PA123",
-  nationality: "Bhutanese",
-  phone: "+61 400 000 000",
-  email: "pema@example.com",
-  seat: "",
-  meal: "Vegetarian",
-  extraBaggage: "+10 kg",
-  specialAssistance: "",
-  ...over,
-});
-
-test("CSV escapes quotes and commas, keeps phones, and blocks formulas", () => {
-  const csv = manifestToCsv({
-    month: "2026-11",
-    sector: { origin: "PER", destination: "PBH", key: "PER-PBH" },
-    flights: [],
-    rows: [
-      row(),
-      row({ passengerName: 'Karma "KC", Choden', meal: "=HYPERLINK(\"x\")", bookingStatus: "pending_payment" }),
-    ],
-  });
-  assert.ok(csv.startsWith("﻿Flight,Departure,"));
-  const lines = csv.trim().split("\r\n");
-  assert.equal(lines.length, 3);
-  assert.ok(lines[1]!.includes(",+61 400 000 000,"), "phone stays readable");
-  assert.ok(lines[2]!.includes('"Karma ""KC"", Choden"'));
-  assert.ok(lines[2]!.includes(`"'=HYPERLINK(""x"")"`), "formula neutralised");
-  assert.ok(lines[2]!.includes(",Awaiting payment,"));
-});
+// Filtering, summaries, overview and the PDF: passengerManifest.test.ts.
 
 /* ------------------------------------------------------------- cargo */
 

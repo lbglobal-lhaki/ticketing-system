@@ -33,9 +33,11 @@ import { listExtraBaggageOptionsAdmin } from "@/lib/booking/extraBaggage.server"
 import { extraBaggageText } from "@/lib/booking/extraBaggage";
 import { formatMeal } from "@/lib/booking/meals";
 import {
+  ALL_SECTORS,
   currentMonthKey,
   listManifestMonths,
   listManifestSectors,
+  loadManifestOverview,
   loadPassengerManifest,
 } from "@/lib/booking/passengerManifest";
 import {
@@ -98,6 +100,7 @@ export default async function AdminPage({
     count?: string;
     month?: string;
     sector?: string;
+    view?: string;
   }>;
 }) {
   const params = await searchParams;
@@ -371,14 +374,21 @@ export default async function AdminPage({
       requestedTab === "audit" ? loadAuditLog() : Promise.resolve([]),
     ]);
 
-  // Default to this month and the first sector so the tab opens on a list.
-  const passengerManifest =
+  // Opens on this month across every sector; "All lists" swaps in the
+  // month × sector overview instead (one or the other, never both).
+  const passengerView = params.view === "overview" ? "overview" : "list";
+  const [passengerManifest, manifestOverview] =
     requestedTab === "passengers"
-      ? await loadPassengerManifest({
-          month: params.month ?? currentMonthKey(),
-          sector: params.sector ?? manifestSectors[0]?.key,
-        })
-      : null;
+      ? passengerView === "overview"
+        ? [null, await loadManifestOverview()]
+        : [
+            await loadPassengerManifest({
+              month: params.month ?? currentMonthKey(),
+              sector: params.sector ?? ALL_SECTORS,
+            }),
+            null,
+          ]
+      : [null, null];
 
   const SAVED_MESSAGES: Record<string, string> = {
     added: "Flight added — customers can now see it.",
@@ -685,6 +695,7 @@ export default async function AdminPage({
             seatReviewCount={seatReviewCount}
             baggageOptions={baggageOptions}
             passengerManifest={passengerManifest}
+            manifestOverview={manifestOverview}
             manifestMonths={manifestMonths}
             manifestSectors={manifestSectors}
             auditRows={auditRows}

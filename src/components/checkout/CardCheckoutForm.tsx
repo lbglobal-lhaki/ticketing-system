@@ -1,5 +1,6 @@
 "use client";
 
+import { useBusyWhile } from "@/components/loading/busyStore";
 import Link from "next/link";
 import { useCallback, useMemo, useState, useTransition } from "react";
 import { StripePaymentFields } from "@/components/StripePaymentFields";
@@ -84,6 +85,9 @@ export function CardCheckoutForm({
   const [billingCountry, setBillingCountry] = useState("AU");
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
+  // Starts after Stripe approves the card (and any 3-D Secure check), so it
+  // never covers the bank's verification window.
+  useBusyWhile(pending, "Processing your payment…");
 
   const fareCents =
     partyFareCents + Math.max(0, seatFeeCents) + Math.max(0, extraBaggageCents);

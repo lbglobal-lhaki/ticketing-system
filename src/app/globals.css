@@ -558,3 +558,120 @@ button,
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ------------------------------------------------------------------
+ * Loading overlay — customer flight scene (components/loading).
+ * An aircraft in Drukair colours cruising over Himalayan peaks.
+ * ------------------------------------------------------------------ */
+.fl-scene {
+  position: relative;
+  height: 10rem;
+  overflow: hidden;
+  background: linear-gradient(180deg, #d9e5ff 0%, #eef3ff 45%, #fff3e2 100%);
+}
+.fl-sun {
+  position: absolute;
+  right: 18%;
+  top: 22%;
+  width: 2.6rem;
+  height: 2.6rem;
+  border-radius: 9999px;
+  background: radial-gradient(circle, #ffe27a 0%, #facd17 55%, rgba(250, 205, 23, 0) 72%);
+  animation: fl-sun 4s ease-in-out infinite alternate;
+}
+.fl-mountains {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 200%;
+  animation: fl-pan linear infinite;
+}
+.fl-mountains-far {
+  height: 62%;
+  fill: #a9b9e0;
+  animation-duration: 30s;
+}
+.fl-mountains-far .fl-snow {
+  fill: #ffffff;
+}
+.fl-mountains-near {
+  height: 40%;
+  fill: #1a3781;
+  opacity: 0.88;
+  animation-duration: 15s;
+}
+.fl-cloud {
+  position: absolute;
+  left: 0;
+  width: 4rem;
+  fill: #ffffff;
+  opacity: 0.95;
+  animation: fl-cloud linear infinite;
+}
+.fl-cloud-1 { top: 12%; animation-duration: 9s; animation-delay: -2s; }
+.fl-cloud-2 { top: 34%; width: 3rem; opacity: 0.8; animation-duration: 13s; animation-delay: -8s; }
+.fl-cloud-3 { top: 6%; width: 2.4rem; opacity: 0.7; animation-duration: 17s; animation-delay: -12s; }
+.fl-plane-wrap {
+  position: absolute;
+  left: 50%;
+  top: 30%;
+  width: 7.5rem;
+  margin-left: -3rem;
+  animation: fl-bob 2.8s ease-in-out infinite alternate;
+}
+.fl-plane {
+  display: block;
+  width: 100%;
+  overflow: visible;
+  filter: drop-shadow(0 6px 6px rgba(9, 9, 70, 0.18));
+}
+.fl-trail {
+  fill: none;
+  stroke: #ffffff;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-dasharray: 6 5;
+  opacity: 0.9;
+  animation: fl-trail 0.6s linear infinite;
+}
+@keyframes fl-pan {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+@keyframes fl-cloud {
+  from { transform: translateX(26rem); }
+  to { transform: translateX(-6rem); }
+}
+@keyframes fl-bob {
+  from { transform: translateY(-5px) rotate(-2deg); }
+  to { transform: translateY(5px) rotate(1deg); }
+}
+@keyframes fl-trail {
+  to { stroke-dashoffset: 11; }
+}
+@keyframes fl-sun {
+  from { transform: scale(1); opacity: 0.9; }
+  to { transform: scale(1.12); opacity: 1; }
+}
+@keyframes busy-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes busy-bar {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(250%); }
+}
+.busy-backdrop {
+  animation: busy-in 0.18s ease-out both;
+}
+.busy-bar {
+  animation: busy-bar 1.3s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .fl-scene *,
+  .fl-sun,
+  .busy-bar,
+  .busy-backdrop {
+    animation: none !important;
+  }
+}

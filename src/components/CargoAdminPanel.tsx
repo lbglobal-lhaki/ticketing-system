@@ -1,5 +1,6 @@
 "use client";
 
+import { trackBusy, useBusyWhile } from "@/components/loading/busyStore";
 import { useMemo, useState, useTransition } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
@@ -253,6 +254,7 @@ export function CargoAdminPanel({
     searchParams.get("section") === "documents" ? "documents" : "bookings";
 
   const [pending, startTransition] = useTransition();
+  useBusyWhile(pending, "Updating cargo…");
   const [mode, setMode] = useState<Mode>("closed");
   const [activeId, setActiveId] = useState<string | null>(null);
   const [filter, setFilter] = useState<CargoFilter>("all");
@@ -368,7 +370,7 @@ export function CargoAdminPanel({
     fd.set("id", id);
     startTransition(() => {
       // Server action redirects back to /admin?tab=cargo on success.
-      void deleteCargoSubmissionAction(fd);
+      void trackBusy(deleteCargoSubmissionAction(fd), "Deleting cargo bookings…");
     });
   }
 
@@ -388,7 +390,7 @@ export function CargoAdminPanel({
     fd.set("id", id);
     fd.set("paid", paid ? "true" : "false");
     startTransition(() => {
-      void setCargoPaidAction(fd);
+      void trackBusy(setCargoPaidAction(fd), "Updating payment…");
     });
   }
 
@@ -401,7 +403,7 @@ export function CargoAdminPanel({
     const fd = new FormData();
     fd.set("id", id);
     startTransition(() => {
-      void cancelCargoBookingAction(fd);
+      void trackBusy(cancelCargoBookingAction(fd), "Cancelling cargo booking…");
     });
   }
 
@@ -411,7 +413,7 @@ export function CargoAdminPanel({
     const fd = new FormData();
     fd.set("id", id);
     startTransition(() => {
-      void reopenCargoBookingAction(fd);
+      void trackBusy(reopenCargoBookingAction(fd), "Reopening cargo booking…");
     });
   }
 
@@ -429,7 +431,7 @@ export function CargoAdminPanel({
     const fd = new FormData();
     for (const id of ids) fd.append("id", id);
     startTransition(() => {
-      void deleteCargoSubmissionAction(fd);
+      void trackBusy(deleteCargoSubmissionAction(fd), "Deleting cargo bookings…");
     });
   }
 
@@ -1513,6 +1515,7 @@ function EmailCargoDocButton({
   kind: "invoice" | "confirmation";
 }) {
   const [pending, start] = useTransition();
+  useBusyWhile(pending, "Sending cargo email…");
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -1556,6 +1559,7 @@ function EmailCargoDocButton({
 
 function RetryCargoEmailButton({ parcelNumber }: { parcelNumber: string }) {
   const [pending, start] = useTransition();
+  useBusyWhile(pending, "Sending cargo email…");
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 

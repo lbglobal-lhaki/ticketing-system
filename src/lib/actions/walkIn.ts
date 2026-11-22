@@ -78,6 +78,13 @@ import {
   type FormActionResult,
 } from "@/lib/forms/formAction";
 
+/**
+ * Booking writes make many sequential round trips (passengers, ticket numbers,
+ * seats, invoice) to the hosted database; Prisma's 5 s default is too short
+ * for a large party. Same limits as cancel / delete / baggage purchase.
+ */
+const BOOKING_TX_OPTIONS = { maxWait: 20_000, timeout: 60_000 } as const;
+
 const walkInSchema = z.object({
   flightId: z.string().min(1, "Select a flight"),
   returnFlightId: z.string().optional().or(z.literal("")),
@@ -768,7 +775,7 @@ export async function createWalkInBookingAction(
       });
 
       return { booking, invoice };
-    }),
+    }, BOOKING_TX_OPTIONS),
     );
     bookingCreated = true;
 
@@ -1296,7 +1303,12 @@ export async function updateBookingAction(
     });
   }
 
-  const baggageAllocations = await listTicketTypeBaggageAllocations();
+  // Read before the transaction: lookups on the shared client inside it hold
+  // the transaction open for an extra round trip on a second connection.
+  const [baggageAllocations, companionFareRates] = await Promise.all([
+    listTicketTypeBaggageAllocations(),
+    getCompanionFareRates(),
+  ]);
 
   try {
     await prisma.$transaction(async (tx) => {
@@ -1360,7 +1372,7 @@ export async function updateBookingAction(
               applyCatalogueCompanionFares(
                 allPassengers,
                 adultUnitCents,
-                await getCompanionFareRates(),
+                companionFareRates,
               ),
               booking.passengers,
             )
@@ -1532,7 +1544,7 @@ export async function updateBookingAction(
           },
         });
       }
-    });
+    }, BOOKING_TX_OPTIONS);
   } catch (error) {
     if (isRedirectError(error)) throw error;
     return failFromUnknown(error, "Failed to update booking");

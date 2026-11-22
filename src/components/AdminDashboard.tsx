@@ -71,9 +71,11 @@ import { PassengerListAdminPanel } from "@/components/admin/PassengerListAdminPa
 import { AuditLogAdminPanel } from "@/components/admin/AuditLogAdminPanel";
 import type { AuditRow } from "@/lib/audit/auditFormat";
 import type { ExtraBaggageOptionRow } from "@/lib/booking/extraBaggage";
-import type {
-  ManifestSector,
-  PassengerManifest,
+import {
+  MANIFEST_URL_PARAMS,
+  type ManifestOverview,
+  type ManifestSector,
+  type PassengerManifest,
 } from "@/lib/booking/passengerManifest.shared";
 import type {
   OverbookedFlight,
@@ -84,7 +86,7 @@ import {
   canCancelBooking,
   cancellationReasonLabel,
 } from "@/lib/booking/cancellationPolicy";
-import { Spinner } from "@/components/Spinner";
+import { trackBusy, useBusyWhile } from "@/components/loading/busyStore";
 import {
   BulkSelectBar,
   SelectAllCheckbox,
@@ -320,7 +322,7 @@ const PAGE_META: Record<Tab, { title: string; description: string }> = {
   passengers: {
     title: "Passenger lists",
     description:
-      "Everyone booked on a sector in a given month, with meals and extra baggage. Download it as a spreadsheet.",
+      "Who is flying, flight by flight — search, filter for catering, baggage or missing passports, and download a branded PDF.",
   },
   invoices: {
     title: "Invoices",
@@ -694,6 +696,7 @@ export function AdminDashboard({
   seatReviewCount,
   baggageOptions = [],
   passengerManifest = null,
+  manifestOverview = null,
   manifestMonths = [],
   manifestSectors = [],
   auditRows = [],
@@ -719,6 +722,8 @@ export function AdminDashboard({
   baggageOptions?: ExtraBaggageOptionRow[];
   /** Loaded only on the Passenger lists tab. */
   passengerManifest?: PassengerManifest | null;
+  /** "All lists" view of the Passenger lists tab. */
+  manifestOverview?: ManifestOverview | null;
   manifestMonths?: string[];
   manifestSectors?: ManifestSector[];
   /** Loaded only on the Audit log tab (full admin). */
@@ -816,6 +821,13 @@ export function AdminDashboard({
   // This overlay makes that wait visible across the whole dashboard, not
   // just on the one button that was clicked.
   const [busy, setBusy] = useState(false);
+  useBusyWhile(busy, "Updating dashboard…");
+  const [tabPending, startTabTransition] = useTransition();
+  const [pendingTab, setPendingTab] = useState<Tab | null>(null);
+  useBusyWhile(
+    tabPending,
+    pendingTab ? `Opening ${TABS.find((t) => t.id === pendingTab)?.label ?? "page"}…` : "Loading…",
+  );
   const busySafetyTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   const walkInWasPending = useRef(false);
   const flightWasPending = useRef(false);
@@ -1250,7 +1262,7 @@ export function AdminDashboard({
     for (const id of ids) fd.append("id", id);
     markBusy();
     startBulkTransition(() => {
-      void deleteFlightAction(fd);
+      void trackBusy(deleteFlightAction(fd), "Moving flights to Deleted…");
     });
   }
 
@@ -1268,7 +1280,7 @@ export function AdminDashboard({
     for (const id of ids) fd.append("id", id);
     markBusy();
     startBulkTransition(() => {
-      void deleteBookingAction(fd);
+      void trackBusy(deleteBookingAction(fd), "Deleting bookings…");
     });
   }
 
@@ -1281,8 +1293,16 @@ export function AdminDashboard({
     params.delete("ref");
     params.delete("focus");
     if (next !== "cargo") params.delete("section");
+    if (next !== "passengers") {
+      for (const key of MANIFEST_URL_PARAMS) params.delete(key);
+    }
     const qs = params.toString();
-    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    // The tab's data comes from the server; the transition keeps the old tab
+    // on screen meanwhile, and the loading overlay says what is happening.
+    setPendingTab(next);
+    startTabTransition(() => {
+      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    });
   }
 
   // Ensure the address bar always has ?tab= (covers /admin with no query).
@@ -1426,23 +1446,10 @@ export function AdminDashboard({
         markBusy();
       }}
     >
-      {busy && (
-        <div
-          aria-live="polite"
-          aria-busy="true"
-          className="fixed inset-0 z-[150] flex items-center justify-center bg-white/70 backdrop-blur-[2px]"
-        >
-          <div className="flex flex-col items-center gap-3 rounded-2xl border border-line bg-white px-8 py-6 shadow-[0_16px_40px_rgba(15,23,42,0.15)]">
-            <Spinner className="size-8 text-accent" />
-            <p className="text-sm font-medium text-foreground">
-              Updating dashboard…
-            </p>
-          </div>
-        </div>
-      )}
       <AdminShell
         groups={navGroups}
-        activeId={tab}
+        // Highlight the clicked tab at once; its data follows.
+        activeId={tabPending && pendingTab ? pendingTab : tab}
         onSelect={(id) => {
           // Identical to the old tab buttons: "Add / Edit" with nothing being
           // edited resets the flight form first.
@@ -3414,9 +3421,10 @@ export function AdminDashboard({
       )}
 
       {tab === "passengers" && (
-        passengerManifest ? (
+        passengerManifest || manifestOverview ? (
           <PassengerListAdminPanel
             manifest={passengerManifest}
+            overview={manifestOverview}
             months={manifestMonths}
             sectors={manifestSectors}
           />

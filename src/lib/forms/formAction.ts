@@ -53,9 +53,27 @@ export class FormValidationError extends Error {
   }
 }
 
+/**
+ * Prisma errors carry developer text ("Invalid `prisma.$executeRaw()`
+ * invocation…") that staff can't act on. Matched by name so this module
+ * stays free of the Prisma client and safe to import anywhere.
+ */
+function isDatabaseError(error: unknown): error is Error & { code?: string } {
+  return error instanceof Error && error.name.startsWith("PrismaClient");
+}
+
 export function failFromUnknown(error: unknown, fallback: string): FormActionResult {
   if (error instanceof FormValidationError) {
     return formFail(error.message, error.fieldErrors);
+  }
+  if (isDatabaseError(error)) {
+    console.error(`[form] ${fallback}:`, error);
+    // P2028 = the interactive transaction failed, which always rolls back.
+    return formFail(
+      error.code === "P2028"
+        ? `${fallback}: the database took too long to respond. Nothing was changed — please try again.`
+        : `${fallback}: a database error occurred. Please try again, and contact support if it keeps happening.`,
+    );
   }
   if (error instanceof Error && error.message) {
     return formFail(error.message);

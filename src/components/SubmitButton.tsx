@@ -3,6 +3,7 @@
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { useFormStatus } from "react-dom";
 import { Spinner } from "@/components/Spinner";
+import { useBusyWhile } from "@/components/loading/busyStore";
 
 type SubmitButtonProps = Omit<
   ButtonHTMLAttributes<HTMLButtonElement>,
@@ -18,6 +19,10 @@ type SubmitButtonProps = Omit<
   pending?: boolean;
   /** Asks the user to confirm first; cancelling stops the submit. */
   confirmMessage?: string;
+  /** Message on the page-wide loading overlay. Defaults to a text `pendingLabel`. */
+  busyLabel?: string;
+  /** Set false for instant actions that shouldn't cover the page. */
+  overlay?: boolean;
 };
 
 /**
@@ -35,6 +40,8 @@ export function SubmitButton({
   pendingLabel,
   pending: pendingOverride,
   confirmMessage,
+  busyLabel,
+  overlay = true,
   disabled,
   className,
   onClick,
@@ -42,6 +49,10 @@ export function SubmitButton({
 }: SubmitButtonProps) {
   const status = useFormStatus();
   const pending = pendingOverride ?? status.pending;
+  useBusyWhile(
+    overlay && pending,
+    busyLabel ?? (typeof pendingLabel === "string" ? pendingLabel : undefined),
+  );
   return (
     <button
       type="submit"
