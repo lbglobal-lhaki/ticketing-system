@@ -1,4 +1,5 @@
 import { formatAud } from "@/lib/pricing";
+import { invoiceGstLine } from "@/lib/pricing/invoiceTotals";
 import {
   formatDocDateTime,
   getBrand,
@@ -61,6 +62,14 @@ function esc(value: string) {
     .replaceAll('"', "&quot;");
 }
 
+/** "Pema Dorji +10 kg · Karma Wangmo +5 kg", or "" when nobody bought extra. */
+function extraBaggageEmailLine(data: BookingDocumentData): string {
+  return (data.passengers ?? [])
+    .filter((p) => (p.extraBaggageKg ?? 0) > 0 && p.passengerType !== "infant")
+    .map((p) => `${p.fullName} +${p.extraBaggageKg} kg`)
+    .join(" · ");
+}
+
 /** Travel document email — same shape as the tax-invoice mail so Gmail
  *  treats it as a business attachment, not a fake airline e-ticket. */
 export function eTicketEmail(data: BookingDocumentData) {
@@ -89,7 +98,12 @@ export function eTicketEmail(data: BookingDocumentData) {
     <p><strong>Booking Reference:</strong> ${esc(data.bookingRef)}<br/>
     <strong>Route:</strong> ${esc(route)}<br/>
     <strong>Fare:</strong> ${esc(data.fareProductName || data.fareReleaseName || "—")}<br/>
-    <strong>Included baggage:</strong> ${esc(baggageEmailLine(data))}<br/>
+    <strong>Included baggage:</strong> ${esc(baggageEmailLine(data))}<br/>${
+      extraBaggageEmailLine(data)
+        ? `
+    <strong>Extra baggage (each flight):</strong> ${esc(extraBaggageEmailLine(data))}<br/>`
+        : ""
+    }
     <strong>Departure:</strong> ${esc(departureLine(data.flight))}<br/>
     <strong>Terminal:</strong> ${esc(terminalLine(data.flight))}${
       data.returnFlight
@@ -117,7 +131,8 @@ Booking Reference: ${data.bookingRef}
 Route: ${route}
 Fare: ${data.fareProductName || data.fareReleaseName || "—"}
 Included baggage: ${baggageEmailLine(data)}
-Departure: ${departureLine(data.flight)}
+${extraBaggageEmailLine(data) ? `Extra baggage (each flight): ${extraBaggageEmailLine(data)}
+` : ""}Departure: ${departureLine(data.flight)}
 Terminal: ${terminalLine(data.flight)}
 ${
   data.returnFlight
@@ -135,6 +150,12 @@ Ticketing Team
 ${brand.issuingAgent}`;
 
   return { subject, html, text, ticketUrl: travelUrl };
+}
+
+/** " (includes GST $12.30)" when the invoice carries GST, else "". */
+function gstIncludedNote(data: BookingDocumentData): string {
+  const gst = invoiceGstLine(data.invoice);
+  return gst ? ` (includes GST ${formatAud(gst.cents)})` : "";
 }
 
 /** Sent from the accounts@ mailbox — paid tax invoice / receipt only. */
@@ -159,7 +180,7 @@ export function invoiceReceiptEmail(data: BookingDocumentData) {
     <p>Dear ${esc(data.passengerName)},</p>
     <p>Thank you for your payment. Your tax invoice / receipt for booking <strong>${esc(data.bookingRef)}</strong> is attached to this email.</p>
     <p><strong>Invoice Number:</strong> ${esc(invoiceNumber)}<br/>
-    <strong>Total Paid:</strong> ${esc(formatAud(data.amountPaidCents))}</p>
+    <strong>Total Paid:</strong> ${esc(formatAud(data.amountPaidCents))}${esc(gstIncludedNote(data))}</p>
     <p><a href="${invoiceUrl}">View invoice online</a></p>
     <p>Your travel document is emailed separately.</p>
     <p>Kind regards,<br/>Accounts Team<br/>${esc(brand.issuingAgent)}</p>
@@ -170,7 +191,7 @@ export function invoiceReceiptEmail(data: BookingDocumentData) {
 Thank you for your payment. Your tax invoice / receipt for booking ${data.bookingRef} is attached.
 
 Invoice Number: ${invoiceNumber}
-Total Paid: ${formatAud(data.amountPaidCents)}
+Total Paid: ${formatAud(data.amountPaidCents)}${gstIncludedNote(data)}
 
 Invoice: ${invoiceUrl}
 
@@ -316,7 +337,7 @@ export function bankTransferEmail(data: BookingDocumentData) {
     <strong>Route:</strong> ${esc(route)}<br/>
     <strong>Departure:</strong> ${esc(departureLine(data.flight))}<br/>
     <strong>Terminal:</strong> ${esc(terminalLine(data.flight))}<br/>
-    <strong>Amount Due:</strong> ${esc(formatAud(amount))}</p>
+    <strong>Amount Due:</strong> ${esc(formatAud(amount))}${esc(gstIncludedNote(data))}</p>
     ${specialAssistanceEmailHtml(data)}
     <p>Please transfer the total amount using the reference:<br/><strong>${esc(reference)}</strong></p>
     <p><a href="${invoiceUrl}">View Airfare Invoice &amp; bank details</a></p>
@@ -338,7 +359,7 @@ Your ${brand.issuingAgent} booking ${data.bookingRef} is Pending Payment.
 Route: ${route}
 Departure: ${departureLine(data.flight)}
 Terminal: ${terminalLine(data.flight)}
-Amount Due: ${formatAud(amount)}
+Amount Due: ${formatAud(amount)}${gstIncludedNote(data)}
 ${specialAssistanceEmailText(data)}Payment reference: ${reference}
 
 After transferring, email a payment screenshot to ${brand.paymentProofEmail} so we can confirm your booking.

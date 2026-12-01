@@ -11,6 +11,13 @@ import {
   type PassengerType,
 } from "@/lib/booking/passengers";
 import { formatAud } from "@/lib/pricing";
+import { optionDisplayName, type ExtraBaggageOptionRow } from "@/lib/booking/extraBaggage";
+import {
+  PassengerDocsFields,
+  visaDraftFromReason,
+  type PassengerDocsState,
+  type VisaExemptDraft,
+} from "@/components/PassengerDocsFields";
 import { INFANT_CHECKED_LABEL } from "@/lib/fares/baggageAllowance";
 
 /**
@@ -25,13 +32,28 @@ export type CompanionDraft = {
   ticketNumber?: string;
   /** YYYY-MM-DD. Required for child/infant. */
   dateOfBirth?: string;
+  /** Extra baggage option id (walk-in form only); "" = none. */
+  extraBaggageOptionId?: string;
+  /** Stable key for this row's passport / visa uploads (walk-in form). */
+  docKey?: string;
+  visa?: VisaExemptDraft;
+  /** YYYY-MM-DD; walk-in only (see PassengerDocsFields). */
+  passportExpiry?: string;
 };
+
+let docKeySeq = 0;
+/** Row keys for document uploads: unique, URL-safe, stable while editing. */
+export function newDocKey() {
+  docKeySeq += 1;
+  return `p${docKeySeq}${Math.random().toString(36).slice(2, 9)}`;
+}
 
 const fieldClass =
   "w-full min-w-0 border-0 border-b border-line bg-transparent py-2 text-sm text-foreground outline-none transition focus:border-accent";
 
 export function emptyCompanion(priceAud = "0.00"): CompanionDraft {
   return {
+    docKey: newDocKey(),
     fullName: "",
     passportNumber: "",
     nationality: "",
@@ -59,6 +81,24 @@ type Props = {
   /** The rate behind autoPriceAud (basis points), for the helper text. */
   autoRateBps?: number;
   fieldErrors?: Record<string, string>;
+  /**
+   * Walk-in form: offer the online extra baggage options per passenger
+   * (never for infants). Omitted in the edit modal.
+   */
+  baggageOptions?: ExtraBaggageOptionRow[];
+  /** 2 on a round trip — baggage is priced per flight. */
+  baggageFlights?: number;
+  /**
+   * Walk-in form: passport / visa uploads per passenger (Border Force).
+   * Omitted in the edit modal, which manages copies of booked passengers.
+   */
+  documents?: {
+    stagingToken: string;
+    /** Outbound travel date (YYYY-MM-DD) once a flight is chosen. */
+    travelYmd?: string;
+    docs: Record<string, PassengerDocsState>;
+    onDocs: (docKey: string, next: PassengerDocsState) => void;
+  };
 };
 
 export function PassengerGroupFields({
@@ -73,6 +113,9 @@ export function PassengerGroupFields({
   autoPriceAud,
   autoRateBps,
   fieldErrors = {},
+  baggageOptions,
+  baggageFlights = 1,
+  documents,
 }: Props) {
   const label = passengerTypeLabel(type);
   // "Child" does not pluralise by adding an s — the group heading read "CHILDS".
@@ -291,8 +334,92 @@ export function PassengerGroupFields({
               />
             </label>
           ) : null}
+          {documents && pax.docKey ? (
+            <div className="sm:col-span-2 border-t border-line pt-4">
+              <input type="hidden" name={`${namePrefix}DocKey`} value={pax.docKey} />
+              <PassengerDocsFields
+                heading={false}
+                who={pax.fullName.trim() || `${label.toLowerCase()} ${i + 1}`}
+                uploadFields={{ scope: "walkin", stagingToken: documents.stagingToken, travellerKey: pax.docKey }}
+                docs={documents.docs[pax.docKey] ?? { passport: null, visa: null }}
+                onDocs={(next) => documents.onDocs(pax.docKey!, next)}
+                visa={pax.visa ?? visaDraftFromReason("")}
+                onVisa={(visa) => update(i, { visa })}
+                expiry={pax.passportExpiry ?? ""}
+                onExpiry={(passportExpiry) => update(i, { passportExpiry })}
+                travelYmd={documents.travelYmd}
+                names={{
+                  noVisa: `noVisa_${pax.docKey}`,
+                  reason: `visaReason_${pax.docKey}`,
+                  other: `visaReasonOther_${pax.docKey}`,
+                  expiry: `passportExpiry_${pax.docKey}`,
+                }}
+                errors={{
+                  passport: fieldErrors[`passportDoc_${pax.docKey}`],
+                  visa: fieldErrors[`visaDoc_${pax.docKey}`],
+                  reason: fieldErrors[`visaReason_${pax.docKey}`],
+                  expiry: fieldErrors[`passportExpiry_${pax.docKey}`],
+                }}
+                fieldKeys={{
+                  passport: `passportDoc_${pax.docKey}`,
+                  visa: `visaDoc_${pax.docKey}`,
+                  reason: `visaReason_${pax.docKey}`,
+                }}
+              />
+            </div>
+          ) : null}
+          {baggageOptions && baggageOptions.length > 0 && type !== "infant" ? (
+            <StaffBaggageSelect
+              name={`${namePrefix}Baggage`}
+              value={pax.extraBaggageOptionId ?? ""}
+              onChange={(id) => update(i, { extraBaggageOptionId: id })}
+              options={baggageOptions}
+              flights={baggageFlights}
+              selectClassName={fieldClass}
+            />
+          ) : null}
         </div>
       ))}
     </div>
+  );
+}
+
+/**
+ * Compact extra-baggage choice for staff entry: same options and online
+ * prices customers see. Also used for the walk-in lead passenger.
+ */
+export function StaffBaggageSelect({
+  name,
+  value,
+  onChange,
+  options,
+  flights,
+  selectClassName,
+}: {
+  name: string;
+  value: string;
+  onChange: (optionId: string) => void;
+  options: ExtraBaggageOptionRow[];
+  flights: number;
+  selectClassName: string;
+}) {
+  const chosen = options.find((o) => o.id === value);
+  return (
+    <label className="space-y-1 text-sm">
+      <span className="text-xs uppercase tracking-[0.12em] text-muted">Extra baggage</span>
+      <select name={name} value={value} onChange={(e) => onChange(e.target.value)} className={selectClassName}>
+        <option value="">No additional baggage</option>
+        {options.map((o) => (
+          <option key={o.id} value={o.id}>
+            {optionDisplayName(o)} — {formatAud(o.priceCents)} per flight
+          </option>
+        ))}
+      </select>
+      <span className="block text-xs text-muted">
+        {chosen
+          ? `${formatAud(chosen.priceCents * flights)}${flights > 1 ? ` for ${flights} flights` : ""} · shown on this passenger's ticket`
+          : "Online prices, per passenger, per flight."}
+      </span>
+    </label>
   );
 }

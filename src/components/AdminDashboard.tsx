@@ -22,7 +22,29 @@ import {
   InvoiceAdminPanel,
   type AdminInvoiceRow,
 } from "@/components/InvoiceAdminPanel";
-import { GstModeFields } from "@/components/GstModeFields";
+import { GstModeFields, type GstMode } from "@/components/GstModeFields";
+import {
+  passengerDocsMissing,
+  type PassengerTravelDoc,
+} from "@/components/admin/BookingTravelDocsPanel";
+import {
+  PassengerDocsFields,
+  visaDraftFromReason,
+  type PassengerDocsState,
+  type VisaExemptDraft,
+} from "@/components/PassengerDocsFields";
+
+/** Random token tying a walk-in form's uploads together until it is saved. */
+function newStagingToken() {
+  return typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID().replace(/-/g, "")
+    : `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
+}
+import {
+  computeStaffBookingTotals,
+  gstModeLabel,
+  staffGstRule,
+} from "@/lib/pricing/staffGst";
 import {
   createWalkInBookingAction,
   deleteBookingAction,
@@ -61,6 +83,7 @@ import {
 import { MoneyInput } from "@/components/MoneyInput";
 import {
   PassengerGroupFields,
+  StaffBaggageSelect,
   type CompanionDraft,
 } from "@/components/PassengerGroupFields";
 import { SubmitButton } from "@/components/SubmitButton";
@@ -70,7 +93,7 @@ import { ExtraBaggageOptionsAdmin } from "@/components/admin/ExtraBaggageOptions
 import { PassengerListAdminPanel } from "@/components/admin/PassengerListAdminPanel";
 import { AuditLogAdminPanel } from "@/components/admin/AuditLogAdminPanel";
 import type { AuditRow } from "@/lib/audit/auditFormat";
-import type { ExtraBaggageOptionRow } from "@/lib/booking/extraBaggage";
+import { sellableOptions, type ExtraBaggageOptionRow } from "@/lib/booking/extraBaggage";
 import {
   MANIFEST_URL_PARAMS,
   type ManifestOverview,
@@ -116,7 +139,6 @@ import {
   hasSpecialAssistance,
 } from "@/lib/booking/specialAssistance";
 import { formatAud } from "@/lib/pricing";
-import { EXTRA_BAG_AUD, extraBaggageCentsForBags } from "@/lib/pricing/baggage";
 import { AdminShell, type NavGroup } from "@/components/ui/AdminShell";
 import { Button } from "@/components/ui/Button";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
@@ -190,6 +212,13 @@ type FlightRow = {
 };
 
 type BookingPassengerRow = {
+  id?: string;
+  /** "" when a visa copy is expected; otherwise why none is needed. */
+  visaNotRequiredReason?: string;
+  /** YYYY-MM-DD, or "" on bookings made before it was required. */
+  passportExpiry?: string;
+  /** Passport / visa copies on file (see lib/travelDocs). */
+  documents?: PassengerTravelDoc[];
   fullName: string;
   email: string;
   phone: string;
@@ -244,6 +273,8 @@ type BookingRow = {
     origin: string;
     destination: string;
     cabinClass: "economy" | "business";
+    /** ISO departure (used to flag upcoming bookings missing documents). */
+    departureAt?: string;
   };
   returnFlight: {
     flightNumber: string;
@@ -704,6 +735,8 @@ export function AdminDashboard({
   settings,
   adminRole = "admin",
   initialTab,
+  staffGstActive = false,
+  docStagingSeed,
   savedMessage,
   errorMessage,
 }: {
@@ -718,7 +751,7 @@ export function AdminDashboard({
   overbookedFlights: OverbookedFlight[];
   /** Pending seat reviews, counted server-side on every tab. */
   seatReviewCount: number;
-  /** Loaded only on the Settings tab. */
+  /** Loaded on the Settings tab (editing) and Bookings tab (walk-in sales). */
   baggageOptions?: ExtraBaggageOptionRow[];
   /** Loaded only on the Passenger lists tab. */
   passengerManifest?: PassengerManifest | null;
@@ -732,6 +765,10 @@ export function AdminDashboard({
   settings: AdminSiteSettings;
   adminRole?: AdminRole;
   initialTab?: Tab;
+  /** Server clock: the 1 Jan 2027 staff GST rule is in force. */
+  staffGstActive?: boolean;
+  /** Server-made token for the walk-in form's passport / visa uploads. */
+  docStagingSeed: string;
   savedMessage?: string | null;
   errorMessage?: string | null;
 }) {
@@ -773,7 +810,21 @@ export function AdminDashboard({
   const [walkInOutboundChoice, setWalkInOutboundChoice] = useState("");
   const [walkInReturnChoice, setWalkInReturnChoice] = useState("");
   const [walkInReturnDate, setWalkInReturnDate] = useState("");
-  const [walkInExtraBags, setWalkInExtraBags] = useState(0);
+  /** Lead passenger's extra baggage option id; companions keep theirs on the draft. */
+  // "Upcoming" for the documents flag; read once, not on every render.
+  const [mountedAt] = useState(() => Date.now());
+  const [walkInLeadBag, setWalkInLeadBag] = useState("");
+  // Passport / visa uploads for this walk-in form (one staging token per form).
+  // First token comes from the server so the server-rendered and hydrated
+  // forms agree; later ones are made here after each successful booking.
+  const [walkInDocToken, setWalkInDocToken] = useState(docStagingSeed);
+  const [walkInDocs, setWalkInDocs] = useState<Record<string, PassengerDocsState>>({});
+  const [walkInLeadVisa, setWalkInLeadVisa] = useState<VisaExemptDraft>(() => visaDraftFromReason(""));
+  const [walkInLeadExpiry, setWalkInLeadExpiry] = useState("");
+  const [walkInCustomPrice, setWalkInCustomPrice] = useState("");
+  const [walkInCustomGst, setWalkInCustomGst] = useState("");
+  /** null = follow the automatic GST rule for the fare being sold. */
+  const [walkInGstChoice, setWalkInGstChoice] = useState<GstMode | null>(null);
   const [walkInFareProductId, setWalkInFareProductId] = useState("");
   const [walkInCabin, setWalkInCabin] = useState<CabinClass>("economy");
   const [walkInTripType, setWalkInTripType] = useState<TripType>("one_way");
@@ -887,7 +938,11 @@ export function AdminDashboard({
       setWalkInOutboundChoice("");
       setWalkInReturnChoice("");
       setWalkInReturnDate("");
-      setWalkInExtraBags(0);
+      setWalkInLeadBag("");
+      setWalkInDocToken(newStagingToken());
+      setWalkInDocs({});
+      setWalkInLeadVisa(visaDraftFromReason(""));
+      setWalkInLeadExpiry("");
       setWalkInFareProductId("");
       setWalkInCabin("economy");
       setWalkInTripType("one_way");
@@ -895,6 +950,9 @@ export function AdminDashboard({
       setWalkInChildren([]);
       setWalkInInfants([]);
       setWalkInPaymentMethod("cash");
+      setWalkInCustomPrice("");
+      setWalkInCustomGst("");
+      setWalkInGstChoice(null);
     }
     // After a successful flight add/edit, drop out of "edit" mode — otherwise
     // the redirect lands back on the Flights tab but the "Add / Edit" nav tab
@@ -910,6 +968,15 @@ export function AdminDashboard({
     () => flights.find((f) => f.id === walkInOutboundChoice) ?? null,
     [flights, walkInOutboundChoice],
   );
+  const walkInDocuments = {
+    stagingToken: walkInDocToken,
+    // Custom flights have no date here yet; the server still checks them.
+    travelYmd: walkInOutboundFlight ? toFlightYmd(walkInOutboundFlight.departureAt) : undefined,
+    docs: walkInDocs,
+    onDocs: (docKey: string, next: PassengerDocsState) =>
+      setWalkInDocs((all) => ({ ...all, [docKey]: next })),
+  };
+
   /** Live seat position for a cabin on the chosen outbound flight. */
   function walkInCabinHint(cabin: CabinClass) {
     if (!walkInOutboundFlight) return "Pick a flight to see seats.";
@@ -1214,26 +1281,34 @@ export function AdminDashboard({
     [walkInOutboundFlight, walkInTripType, walkInCabin],
   );
 
-  const walkInAdultUnitCents = useMemo(() => {
+  // The fare release this booking would sell (picked, or the current one) —
+  // its name decides GST, its price the adult fare. Mirrors the server.
+  const walkInSoldRelease = useMemo(() => {
     const flight = walkInOutboundFlight;
-    if (!flight) return 0;
+    if (!flight) return null;
     const priceOf = (r: SavedFareRow) =>
       walkInTripType === "round_trip" ? r.roundTripPriceCents : r.priceCents;
     const picked = flight.fareReleases.find((r) => r.id === walkInFareProductId);
-    if (picked) return priceOf(picked);
+    if (picked) return picked;
     const sorted = flight.fareReleases
       .filter((r) => r.cabinClass === walkInCabin)
       .sort((a, b) => a.sortOrder - b.sortOrder);
-    const hit =
+    return (
       sorted.find((r) => r.remainingSeats > 0 && priceOf(r) > 0) ??
-      sorted.find((r) => r.remainingSeats > 0);
-    return hit ? priceOf(hit) : 0;
+      sorted.find((r) => r.remainingSeats > 0) ??
+      null
+    );
   }, [
     walkInFareProductId,
     walkInTripType,
     walkInOutboundFlight,
     walkInCabin,
   ]);
+  const walkInAdultUnitCents = walkInSoldRelease
+    ? walkInTripType === "round_trip"
+      ? walkInSoldRelease.roundTripPriceCents
+      : walkInSoldRelease.priceCents
+    : 0;
   const companionFareRates = companionRates(settings);
   const walkInChildPriceAud = (
     childFareCents(walkInAdultUnitCents, companionFareRates) / 100
@@ -1246,7 +1321,48 @@ export function AdminDashboard({
     adults: 1 + walkInAdults.length,
     children: walkInChildren.length,
     infants: walkInInfants.length,
+    rates: companionFareRates,
   });
+
+  // Extra baggage: the online options, per passenger (not infants), per flight.
+  const walkInBagOptions = useMemo(() => sellableOptions(baggageOptions), [baggageOptions]);
+  const walkInFlights = walkInTripType === "round_trip" ? 2 : 1;
+  const walkInBaggageCents = [
+    walkInLeadBag,
+    ...walkInAdults.map((p) => p.extraBaggageOptionId ?? ""),
+    ...walkInChildren.map((p) => p.extraBaggageOptionId ?? ""),
+  ].reduce((sum, id) => {
+    const o = walkInBagOptions.find((b) => b.id === id);
+    return sum + (o ? o.priceCents * walkInFlights : 0);
+  }, 0);
+
+  // Live payment summary, computed with the same function the server uses.
+  const walkInCustomPriceCents = walkInCustomPrice.trim()
+    ? Math.round(Number(walkInCustomPrice) * 100)
+    : null;
+  const walkInUsingCustomPrice =
+    walkInCustomPriceCents !== null && Number.isFinite(walkInCustomPriceCents);
+  const walkInGstRule = staffGstRule({
+    inEffect: staffGstActive,
+    usingCustomPrice: walkInUsingCustomPrice,
+    fareName: walkInSoldRelease?.name ?? "",
+  });
+  const walkInGstMode: GstMode = walkInGstChoice ?? walkInGstRule.mode;
+  const walkInCustomGstCents = walkInCustomGst.trim()
+    ? Math.max(0, Math.round(Number(walkInCustomGst) * 100) || 0)
+    : 0;
+  const walkInCharge = computeStaffBookingTotals({
+    fareCents: walkInUsingCustomPrice
+      ? (walkInCustomPriceCents as number)
+      : walkInPartyTotalCents,
+    baggageCents: walkInBaggageCents,
+    paymentMethod: walkInPaymentMethod,
+    gstMode: walkInGstMode,
+    customGstCents: walkInCustomGstCents,
+  });
+  const walkInGstOverridden =
+    walkInCustomGstCents > 0 ||
+    (walkInGstChoice !== null && walkInGstChoice !== walkInGstRule.mode);
 
   function bulkDeleteFlights() {
     const ids = [...flightBulk.selected];
@@ -2473,9 +2589,9 @@ export function AdminDashboard({
             </h3>
             <p className="mt-1 text-sm text-muted">
               Counter / phone bookings. Cash or card = confirmed immediately.
-              Bank transfer = unpaid seat hold until the expiry you set. Choose
-              GST mode below — it is written onto the invoice. Docs are not
-              emailed automatically.
+              Bank transfer = unpaid seat hold until the expiry you set. GST is
+              set automatically (10% from 1 January 2027, the same as online)
+              and shown on the invoice. Docs are not emailed automatically.
             </p>
             <form
               key={walkInFormKey}
@@ -2709,6 +2825,8 @@ export function AdminDashboard({
                   <MoneyInput
                     name="customPriceAud"
                     placeholder="Leave blank to use system price"
+                    value={walkInCustomPrice}
+                    onChange={(e) => setWalkInCustomPrice(e.target.value)}
                     className={fieldClass}
                   />
                   <span className="block text-xs text-muted">
@@ -2789,6 +2907,41 @@ export function AdminDashboard({
                     </span>
                     <input name="nationality" className={fieldClass} />
                   </label>
+                  <div className="sm:col-span-2 border-t border-line pt-4">
+                    <input type="hidden" name="docStagingToken" value={walkInDocToken} />
+                    <PassengerDocsFields
+                      heading={false}
+                      who="the lead passenger"
+                      uploadFields={{ scope: "walkin", stagingToken: walkInDocToken, travellerKey: "lead" }}
+                      docs={walkInDocs.lead ?? { passport: null, visa: null }}
+                      onDocs={(next) => walkInDocuments.onDocs("lead", next)}
+                      visa={walkInLeadVisa}
+                      onVisa={setWalkInLeadVisa}
+                      expiry={walkInLeadExpiry}
+                      onExpiry={setWalkInLeadExpiry}
+                      travelYmd={walkInDocuments.travelYmd}
+                      names={{ noVisa: "noVisa_lead", reason: "visaReason_lead", other: "visaReasonOther_lead", expiry: "passportExpiry_lead" }}
+                      errors={{
+                        passport: walkInSticky.fieldErrors.passportDoc_lead,
+                        visa: walkInSticky.fieldErrors.visaDoc_lead,
+                        reason: walkInSticky.fieldErrors.visaReason_lead,
+                        expiry: walkInSticky.fieldErrors.passportExpiry_lead,
+                      }}
+                      fieldKeys={{ passport: "passportDoc_lead", visa: "visaDoc_lead", reason: "visaReason_lead" }}
+                    />
+                  </div>
+                  {walkInBagOptions.length > 0 ? (
+                    <div className="sm:col-span-2">
+                      <StaffBaggageSelect
+                        name="leadPassengerBaggage"
+                        value={walkInLeadBag}
+                        onChange={setWalkInLeadBag}
+                        options={walkInBagOptions}
+                        flights={walkInFlights}
+                        selectClassName={fieldClass}
+                      />
+                    </div>
+                  ) : null}
                 </div>
               </div>
 
@@ -2797,7 +2950,10 @@ export function AdminDashboard({
                   type="adult"
                   prefix="extra"
                   items={walkInAdults}
+                  documents={walkInDocuments}
                   onChange={setWalkInAdults}
+                  baggageOptions={walkInBagOptions}
+                  baggageFlights={walkInFlights}
                   canChangeCount
                   fieldErrors={walkInSticky.fieldErrors}
                   description="Extra adults each get a seat and use the adult fare. Listed on travel docs and invoice."
@@ -2806,7 +2962,10 @@ export function AdminDashboard({
                   type="child"
                   prefix="child"
                   items={walkInChildren}
+                  documents={walkInDocuments}
                   onChange={setWalkInChildren}
+                  baggageOptions={walkInBagOptions}
+                  baggageFlights={walkInFlights}
                   canChangeCount
                   priceMode="auto"
                   autoPriceAud={walkInChildPriceAud}
@@ -2818,6 +2977,7 @@ export function AdminDashboard({
                   type="infant"
                   prefix="infant"
                   items={walkInInfants}
+                  documents={walkInDocuments}
                   onChange={setWalkInInfants}
                   canChangeCount
                   priceMode="auto"
@@ -2871,30 +3031,6 @@ export function AdminDashboard({
                 title="Payment"
                 description="Cash and card are marked paid immediately. Bank transfer holds the seats until the expiry you set."
               >
-              <label className="space-y-1 text-sm">
-                <span className="text-xs uppercase tracking-[0.12em] text-muted">
-                Extra bags
-              </span>
-              <input
-                name="extraBaggageKg"
-                type="number"
-                min={0}
-                max={20}
-                value={walkInExtraBags}
-                onChange={(e) =>
-                  setWalkInExtraBags(
-                    Math.min(20, Math.max(0, Number(e.target.value) || 0)),
-                  )
-                }
-                className={fieldClass}
-              />
-              <span className="block text-xs text-muted">
-                ${EXTRA_BAG_AUD.toFixed(2)} each
-                {walkInExtraBags > 0
-                  ? ` · ${formatAud(extraBaggageCentsForBags(walkInExtraBags))}`
-                  : ""}
-              </span>
-              </label>
               <SegmentedField
                 name="bookingSource"
                 label="How was this booked?"
@@ -2950,32 +3086,119 @@ export function AdminDashboard({
                   }
                 />
               ) : null}
-              <details className="group sm:col-span-2">
-                <summary className="flex min-h-10 cursor-pointer list-none items-center gap-2 text-sm font-medium text-accent [&::-webkit-details-marker]:hidden">
-                  <span aria-hidden className="transition-transform group-open:rotate-180">
-                    ▾
-                  </span>
-                  GST options
-                </summary>
-                <div className="mt-3 space-y-4">
-                  <GstModeFields defaultMode="none" />
-                  <label className="block space-y-1 text-sm">
+              <div className="space-y-3 sm:col-span-2">
+                {/* "auto" lets the server apply the rule at the moment of
+                    booking (e.g. a form opened on 31 Dec, sent on 1 Jan). */}
+                <input
+                  type="hidden"
+                  name="gstChoice"
+                  value={walkInGstChoice === null && walkInCustomGstCents === 0 ? "auto" : "manual"}
+                />
+                <GstModeFields
+                  value={walkInGstMode}
+                  onChange={(mode) =>
+                    setWalkInGstChoice(mode === walkInGstRule.mode ? null : mode)
+                  }
+                  note={
+                    walkInGstOverridden ? (
+                      <span className="text-accent-red">
+                        Changed from the automatic setting ({gstModeLabel(walkInGstRule.mode)}). This is
+                        recorded in the audit log.{" "}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setWalkInGstChoice(null);
+                            setWalkInCustomGst("");
+                          }}
+                          className="font-semibold underline underline-offset-2"
+                        >
+                          Use automatic
+                        </button>
+                      </span>
+                    ) : (
+                      <>Automatic: {walkInGstRule.reason}</>
+                    )
+                  }
+                />
+                <details className="group">
+                  <summary className="flex min-h-10 cursor-pointer list-none items-center gap-2 text-sm font-medium text-accent [&::-webkit-details-marker]:hidden">
+                    <span aria-hidden className="transition-transform group-open:rotate-180">
+                      ▾
+                    </span>
+                    Set an exact GST amount instead
+                  </summary>
+                  <label className="mt-3 block space-y-1 text-sm">
                     <span className="text-xs uppercase tracking-[0.12em] text-muted">
                       Custom GST (AUD)
                     </span>
                     <MoneyInput
                       name="customGstAud"
-                      defaultValue=""
+                      value={walkInCustomGst}
+                      onChange={(e) => setWalkInCustomGst(e.target.value)}
                       className={fieldClass}
                     />
                     <span className="block text-xs text-muted">
-                      Leave blank to use None / Exclusive / Inclusive above.
-                      Enter an amount to set GST exactly (added on top of the
-                      fare).
+                      Leave blank to use the GST option above. An amount here is
+                      added on top of the fare instead of 10%.
                     </span>
                   </label>
+                </details>
+
+                <div
+                  className="rounded-card border border-line bg-background/60 p-4 text-sm"
+                  aria-live="polite"
+                >
+                  <p className="text-xs font-semibold uppercase tracking-[0.12em] text-muted">
+                    Payment summary
+                  </p>
+                  {walkInCharge.fareCents > 0 || walkInUsingCustomPrice ? (
+                    <dl className="mt-2 space-y-1">
+                      <div className="flex justify-between gap-4">
+                        <dt className="text-muted">
+                          {walkInUsingCustomPrice ? "Fare (custom price)" : "Fare"}
+                        </dt>
+                        <dd className="tabular-nums">{formatAud(walkInCharge.fareCents)}</dd>
+                      </div>
+                      {walkInCharge.baggageCents > 0 ? (
+                        <div className="flex justify-between gap-4">
+                          <dt className="text-muted">Extra baggage</dt>
+                          <dd className="tabular-nums">{formatAud(walkInCharge.baggageCents)}</dd>
+                        </div>
+                      ) : null}
+                      {walkInCharge.serviceFeeCents > 0 ? (
+                        <div className="flex justify-between gap-4">
+                          <dt className="text-muted">Card service charge (2.2%)</dt>
+                          <dd className="tabular-nums">{formatAud(walkInCharge.serviceFeeCents)}</dd>
+                        </div>
+                      ) : null}
+                      <div className="flex justify-between gap-4">
+                        <dt className="text-muted">
+                          {walkInCharge.gstOverrideCents > 0
+                            ? "GST (custom amount)"
+                            : walkInGstMode === "inclusive"
+                              ? "GST included (10%)"
+                              : walkInGstMode === "exclusive"
+                                ? "GST (10%)"
+                                : "GST"}
+                        </dt>
+                        <dd className="tabular-nums">
+                          {walkInGstMode === "none" && walkInCharge.gstOverrideCents === 0
+                            ? "None"
+                            : formatAud(walkInCharge.gstCents)}
+                        </dd>
+                      </div>
+                      <div className="flex justify-between gap-4 border-t border-line pt-1.5 font-semibold">
+                        <dt>Total (AUD)</dt>
+                        <dd className="tabular-nums">{formatAud(walkInCharge.totalCents)}</dd>
+                      </div>
+                    </dl>
+                  ) : (
+                    <p className="mt-2 text-muted">
+                      Choose a flight and ticket type (or enter a custom price) to see the total.
+                    </p>
+                  )}
                 </div>
-              </details>
+              </div>
               </FormSection>
 
               <div className="sm:col-span-2 space-y-3">
@@ -3227,6 +3450,14 @@ export function AdminDashboard({
                             +{b.extraBaggageKg} extra bag
                             {b.extraBaggageKg === 1 ? "" : "s"}
                           </p>
+                        ) : null}
+                        {b.status !== "cancelled" &&
+                        Boolean(b.flight.departureAt) &&
+                        new Date(b.flight.departureAt!).getTime() > mountedAt &&
+                        (b.passengers ?? []).some((p) => p.id && passengerDocsMissing({ documents: p.documents ?? [], visaNotRequiredReason: p.visaNotRequiredReason ?? "", passportExpiry: p.passportExpiry ?? "" })) ? (
+                          <span className="mt-1 inline-block">
+                            <Badge tone="danger">Passport / visa missing</Badge>
+                          </span>
                         ) : null}
                       </Td>
                       <Td align="right" numeric className="font-medium">
@@ -3495,6 +3726,7 @@ export function AdminDashboard({
             flightId: editingBooking.flightId,
             returnFlightId: editingBooking.returnFlightId,
             cabinClass: editingBooking.flight.cabinClass,
+            departureAt: editingBooking.flight.departureAt,
             flightLabel: `${editingBooking.flight.flightNumber} ${editingBooking.flight.origin}→${editingBooking.flight.destination}${
               editingBooking.returnFlight
                 ? ` · ${editingBooking.returnFlight.flightNumber} ${editingBooking.returnFlight.origin}→${editingBooking.returnFlight.destination}`

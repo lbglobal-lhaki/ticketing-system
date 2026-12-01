@@ -1,6 +1,14 @@
 "use server";
 
 import { diffFields, recordAudit } from "@/lib/audit/auditLog";
+import {
+  computeStaffBookingTotals,
+  describeGst,
+  gstModeLabel,
+  staffGstInEffect,
+  staffGstRule,
+  type GstMode,
+} from "@/lib/pricing/staffGst";
 import { getCompanionFareRates } from "@/lib/settings";
 import { requireAdmin } from "@/lib/adminAuth";
 
@@ -19,6 +27,21 @@ import {
   retryOnUniqueConflict,
 } from "@/lib/booking/documentIds";
 import { extraBaggageCentsForBags } from "@/lib/pricing/baggage";
+import {
+  NO_EXTRA_BAGGAGE,
+  flightsOnTrip,
+  pickFromOption,
+  type ExtraBaggagePick,
+} from "@/lib/booking/extraBaggage";
+import { listSellableExtraBaggageOptions } from "@/lib/booking/extraBaggage.server";
+import { passportExpiryCheck, visaExemptionFrom } from "@/lib/travelDocs/rules";
+import {
+  deleteTravelDocFiles,
+  linkStagedDocuments,
+  missingStagedDocuments,
+  travelDocFilesFor,
+  walkInStagingKey,
+} from "@/lib/travelDocs/server";
 import { listTicketTypeBaggageAllocations } from "@/lib/fares/baggageAllowance.server";
 import {
   resolveBaggageAllowance,
@@ -28,7 +51,6 @@ import { recordDeletion } from "@/lib/audit/deletionLog";
 import { prisma } from "@/lib/db";
 import {
   buildRouteLabel,
-  computeInvoiceTotals,
   defaultEndorsementText,
   defaultFareCalculationLine,
   defaultInvoiceIdentity,
@@ -52,7 +74,7 @@ import {
 } from "@/lib/booking/passengers";
 import { specialAssistanceToJson } from "@/lib/booking/specialAssistance";
 import { resolveEditedSectors } from "@/lib/booking/editSectors";
-import { parseDateTimeLocal, parseFlightDateTime } from "@/lib/datetime";
+import { parseDateTimeLocal, parseFlightDateTime, toFlightYmd } from "@/lib/datetime";
 import { fareIsOpenForSale, getCurrentFareRelease } from "@/lib/fares/current";
 import { matchingReturnRelease } from "@/lib/fares/ticketTypes";
 import {
@@ -65,7 +87,6 @@ import {
   getBankTransferDetails,
   isBankTransferConfigured,
 } from "@/lib/payments/bank";
-import { calculateCardServiceFee } from "@/lib/payments/fees";
 import {
   resolveAdultLegFares,
 } from "@/lib/pricing/service";
@@ -99,7 +120,8 @@ const walkInSchema = z.object({
   extraBaggageKg: z.coerce.number().int().min(0).max(20).default(0),
   bookingSource: z.enum(["walk_in", "online"]).default("walk_in"),
   customPriceAud: z.string().trim().optional().or(z.literal("")),
-  gstMode: z.enum(["none", "exclusive", "inclusive"]).default("none"),
+  // Absent = follow the automatic rule (lib/pricing/staffGst).
+  gstMode: z.enum(["none", "exclusive", "inclusive"]).optional(),
   customGstAud: z.string().trim().optional().or(z.literal("")),
 });
 
@@ -293,7 +315,7 @@ export async function createWalkInBookingAction(
     extraBaggageKg: formData.get("extraBaggageKg") || "0",
     bookingSource: formData.get("bookingSource") || "walk_in",
     customPriceAud: formData.get("customPriceAud") || "",
-    gstMode: formData.get("gstMode") || "none",
+    gstMode: formData.get("gstMode") || undefined,
     customGstAud: formData.get("customGstAud") || "",
   });
 
@@ -317,6 +339,49 @@ export async function createWalkInBookingAction(
       "Seated travellers (adults + children) must be between 1 and 9",
     );
   }
+
+  // Border Force: every passenger's passport copy, and a visa grant unless
+  // staff recorded why none is needed. Uploaded on the form against a staging
+  // token; checked here and attached to the passengers when the booking saves.
+  const docStagingToken = String(formData.get("docStagingToken") ?? "").trim();
+  if (!/^[A-Za-z0-9_-]{16,64}$/.test(docStagingToken)) {
+    return formFail("This form has expired — please refresh the page and upload the documents again");
+  }
+  const docStagingKey = walkInStagingKey(docStagingToken);
+  const postedKeys = (key: string, count: number) => {
+    const values = formData.getAll(key).map((v) => String(v).trim());
+    return Array.from({ length: count }, (_, i) => values[i] ?? "");
+  };
+  // Same order as the passengers are created: lead, extra adults, children, infants.
+  const docTravellers = [
+    { key: "lead", name: String(parsed.data.passengerName ?? "").trim() || "the lead passenger" },
+    ...postedKeys("extraPassengerDocKey", companions.adults.length).map((key, i) => ({ key, name: companions.adults[i]!.fullName || `adult ${i + 2}` })),
+    ...postedKeys("childPassengerDocKey", companions.children.length).map((key, i) => ({ key, name: companions.children[i]!.fullName || `child ${i + 1}` })),
+    ...postedKeys("infantPassengerDocKey", companions.infants.length).map((key, i) => ({ key, name: companions.infants[i]!.fullName || `infant ${i + 1}` })),
+  ];
+  const docErrors: Record<string, string> = {};
+  const visaReasons: string[] = [];
+  for (const t of docTravellers) {
+    if (!/^[A-Za-z0-9_-]{1,40}$/.test(t.key)) {
+      return formFail("Please refresh the page and upload the documents again");
+    }
+    const exempt = formData.get(`noVisa_${t.key}`) === "on"
+      ? visaExemptionFrom(String(formData.get(`visaReason_${t.key}`) ?? ""), String(formData.get(`visaReasonOther_${t.key}`) ?? ""))
+      : { reason: "", error: null };
+    if (formData.get(`noVisa_${t.key}`) === "on" && !exempt.reason) {
+      docErrors[`visaReason_${t.key}`] = exempt.error ?? "Choose why no visa is needed";
+    }
+    visaReasons.push(exempt.reason);
+  }
+  Object.assign(
+    docErrors,
+    await missingStagedDocuments(
+      docStagingKey,
+      docTravellers.map((t, i) => ({ key: t.key, label: t.name, visaExemptReason: visaReasons[i]! })),
+    ),
+  );
+  // Reported together with the passport-expiry check, once the flight (and so
+  // the travel date) is known — see below.
 
   const data = {
     ...parsed.data,
@@ -384,6 +449,19 @@ export async function createWalkInBookingAction(
     });
     if (!flight) throw new Error("Flight not found");
     assertChildInfantAges(companions.all, flight.departureAt);
+    // Every passport problem at once: missing copies / visa reasons (above)
+    // and expiry dates. Thrown, not returned, so a custom flight created
+    // above is rolled back.
+    const travelYmd = toFlightYmd(flight.departureAt);
+    const passportProblems: Record<string, string> = { ...docErrors };
+    const passportExpiries = docTravellers.map((t) => {
+      const check = passportExpiryCheck(String(formData.get(`passportExpiry_${t.key}`) ?? ""), travelYmd, t.name);
+      if (check.error) passportProblems[`passportExpiry_${t.key}`] = check.error;
+      return check.ymd;
+    });
+    if (Object.keys(passportProblems).length > 0) {
+      throw new FormValidationError(Object.values(passportProblems)[0]!, passportProblems);
+    }
 
     // A custom admin price replaces the total outright — the flight's own fare
     // release then only needs to exist (to decrement seats against), it
@@ -544,26 +622,41 @@ export async function createWalkInBookingAction(
     const flightFareCents = usingCustomPrice
       ? (customTotalCents as number)
       : catalogueFareCents;
-    const baggageCents = extraBaggageCentsForBags(data.extraBaggageKg);
-    const chargeableSubtotalCents = flightFareCents + baggageCents;
+    // Extra baggage: the online options and prices, per passenger, per
+    // flight — re-priced here from the live options, never from the form.
+    const bagOptions = await listSellableExtraBaggageOptions();
+    const bagFlights = flightsOnTrip(Boolean(returnFlight));
+    const postedIds = (key: string, count: number) => {
+      const values = formData.getAll(key).map(String);
+      return Array.from({ length: count }, (_, i) => values[i] ?? "");
+    };
+    // Same order as allPassengers below: lead, extra adults, children, infants.
+    const bagPicks: ExtraBaggagePick[] = [
+      pickFromOption(String(formData.get("leadPassengerBaggage") ?? ""), bagOptions),
+      ...postedIds("extraPassengerBaggage", companions.adults.length).map((id) => pickFromOption(id, bagOptions)),
+      ...postedIds("childPassengerBaggage", companions.children.length).map((id) => pickFromOption(id, bagOptions)),
+      ...companions.infants.map(() => NO_EXTRA_BAGGAGE),
+    ];
+    const passengerBaggageCents = bagPicks.reduce(
+      (sum, pick) => sum + pick.extraBaggageUnitCents * bagFlights,
+      0,
+    );
+    // Legacy per-bag count (no longer on the create form; 0 unless posted).
+    const baggageCents = extraBaggageCentsForBags(data.extraBaggageKg) + passengerBaggageCents;
 
     const paidUpfront = data.paymentMethod !== "bank_transfer";
-    const cardOrBase =
-      data.paymentMethod === "card"
-        ? calculateCardServiceFee(chargeableSubtotalCents, {
-            includeGst: false,
-          })
-        : {
-            fareCents: chargeableSubtotalCents,
-            serviceFeeCents: 0,
-            gstCents: 0,
-            totalCents: chargeableSubtotalCents,
-          };
 
-    const gstMode = data.gstMode;
-    let gstRateBps = gstMode === "none" ? 0 : 1000;
-    let gstIncluded = gstMode === "inclusive";
-    let gstOverrideCents = 0;
+    // GST: the 1 Jan 2027 rule decides the default (same fare rule as
+    // online); a choice posted by the form wins, so staff can still handle an
+    // exempt case — the audit entry notes when that differs from the rule.
+    const gstRule = staffGstRule({
+      inEffect: staffGstInEffect(),
+      usingCustomPrice,
+      fareName: outboundCurrent.name,
+    });
+    const followsRule = formData.get("gstChoice") === "auto" || !data.gstMode;
+    const gstMode: GstMode = followsRule ? gstRule.mode : (data.gstMode as GstMode);
+    let customGstCents = 0;
     const customGstRaw = data.customGstAud?.trim();
     if (customGstRaw) {
       const gstAud = Number(customGstRaw);
@@ -572,25 +665,18 @@ export async function createWalkInBookingAction(
           customGstAud: "Custom GST must be a valid amount",
         });
       }
-      gstOverrideCents = Math.round(gstAud * 100);
-      if (gstOverrideCents > 0) {
-        // Custom amount is always an exclusive add-on.
-        gstIncluded = false;
-        if (gstRateBps === 0) gstRateBps = 1000; // still show as GST on invoice
-      }
+      customGstCents = Math.round(gstAud * 100);
     }
-
-    const totals = computeInvoiceTotals({
-      airfareCents: flightFareCents,
-      airportTaxesCents: 0,
-      extraBaggageCents: baggageCents,
-      travelInsuranceCents: 0,
-      otherChargesCents: 0,
-      serviceFeeCents: cardOrBase.serviceFeeCents,
-      gstRateBps,
-      gstIncluded,
-      gstOverrideCents,
+    const charge = computeStaffBookingTotals({
+      fareCents: flightFareCents,
+      baggageCents,
+      paymentMethod: data.paymentMethod,
+      gstMode,
+      customGstCents,
     });
+    const { gstRateBps, gstIncluded, gstOverrideCents } = charge;
+    const gstSummary = describeGst(gstMode, charge.gstCents, gstOverrideCents > 0);
+    const gstDiffersFromRule = gstOverrideCents > 0 || gstMode !== gstRule.mode;
 
     const bank = getBankTransferDetails();
     let holdExpiresAt: Date | null = null;
@@ -689,8 +775,8 @@ export async function createWalkInBookingAction(
           passportNumber: data.passportNumber || "",
           nationality: data.nationality || "",
           seatsBooked: data.seatsBooked,
-          amountPaidCents: totals.amountCents,
-          serviceFeeCents: cardOrBase.serviceFeeCents,
+          amountPaidCents: charge.totalCents,
+          serviceFeeCents: charge.serviceFeeCents,
           paymentMethod: data.paymentMethod,
           source: data.bookingSource,
           status: paidUpfront ? "confirmed" : "pending_payment",
@@ -709,6 +795,9 @@ export async function createWalkInBookingAction(
               passengerType: pax.passengerType,
               dateOfBirth: pax.dateOfBirth,
               priceCents: pax.priceCents,
+              extraBaggageKg: bagPicks[index]?.extraBaggageKg ?? 0,
+              extraBaggageLabel: bagPicks[index]?.extraBaggageLabel ?? "",
+              extraBaggageCents: (bagPicks[index]?.extraBaggageUnitCents ?? 0) * bagFlights,
               allocatesSeat: allocatesSeat(pax.passengerType),
               ticketNumber: ids.outboundTickets[index]!,
               returnTicketNumber: ids.returnTickets[index] ?? null,
@@ -717,6 +806,28 @@ export async function createWalkInBookingAction(
           },
         },
       });
+
+      // Attach the passport / visa copies uploaded on the form.
+      const createdPassengers = await tx.bookingPassenger.findMany({
+        where: { bookingId: booking.id },
+        select: { id: true, sortOrder: true, fullName: true },
+      });
+      await linkStagedDocuments(
+        tx,
+        docStagingKey,
+        createdPassengers.flatMap((p) => {
+          const t = docTravellers[p.sortOrder];
+          return t
+            ? [{
+                id: p.id,
+                key: t.key,
+                fullName: p.fullName,
+                visaNotRequiredReason: visaReasons[p.sortOrder] ?? "",
+                passportExpiry: passportExpiries[p.sortOrder] ?? "",
+              }]
+            : [];
+        }),
+      );
 
       const identity = defaultInvoiceIdentity();
       const tripType = returnFlight ? "round_trip" : "one_way";
@@ -731,9 +842,9 @@ export async function createWalkInBookingAction(
           bookingId: booking.id,
           paymentMethod: data.paymentMethod,
           status: paidUpfront ? "paid" : "unpaid",
-          amountCents: totals.amountCents,
+          amountCents: charge.totalCents,
           fareCents: flightFareCents,
-          serviceFeeCents: cardOrBase.serviceFeeCents,
+          serviceFeeCents: charge.serviceFeeCents,
           airfareCents: flightFareCents,
           airportTaxesCents: 0,
           extraBaggageCents: baggageCents,
@@ -786,7 +897,12 @@ export async function createWalkInBookingAction(
       action: "booking.create_walk_in",
       entityType: "booking",
       entityId: created.booking.id,
-      summary: `Walk-in booking ${created.booking.bookingRef} created`,
+      summary: `Walk-in booking ${created.booking.bookingRef} created${
+        passengerBaggageCents > 0 ? ` · extra baggage $${(passengerBaggageCents / 100).toFixed(2)}` : ""
+      } · ${gstSummary}${
+        gstDiffersFromRule ? ` (changed by staff; automatic rule: ${gstModeLabel(gstRule.mode)})` : ""
+      }`,
+      details: { gst: { mode: gstMode, gstCents: charge.gstCents, ruleMode: gstRule.mode, differsFromRule: gstDiffersFromRule } },
       formData,
     });
     redirect(
@@ -987,6 +1103,7 @@ export async function deleteBookingAction(formData: FormData) {
     );
   }
 
+  let docFiles: string[] = [];
   await prisma.$transaction(
     async (tx) => {
       for (const booking of bookings) {
@@ -1040,6 +1157,8 @@ export async function deleteBookingAction(formData: FormData) {
           tx,
         );
       }
+      // Passport / visa rows go with the passengers; their files go after commit.
+      docFiles = await travelDocFilesFor(tx, { bookingIds: bookings.map((b) => b.id) });
       // Invoice.bookingId has onDelete: Cascade — deleting the bookings removes
       // their invoice rows automatically; we've already logged them above.
       await tx.booking.deleteMany({
@@ -1048,6 +1167,7 @@ export async function deleteBookingAction(formData: FormData) {
     },
     { maxWait: 20_000, timeout: 60_000 },
   );
+  await deleteTravelDocFiles(docFiles);
 
   revalidatePath("/admin");
   await recordAudit({ action: "booking.delete", entityType: "booking", formData: formData });
@@ -1116,6 +1236,8 @@ async function syncAllBookingPassengers(
   primaryTicketNumber: string,
   primaryBookingRef: string,
   roundTrip: boolean,
+  /** Filled with the stored document files of passengers removed here. */
+  removedDocFiles: string[] = [],
 ) {
   const existing = await tx.bookingPassenger.findMany({
     where: { bookingId },
@@ -1207,10 +1329,10 @@ async function syncAllBookingPassengers(
   }
 
   if (existing.length > allPassengers.length) {
+    const removedIds = existing.slice(allPassengers.length).map((p) => p.id);
+    removedDocFiles.push(...(await travelDocFilesFor(tx, { passengerIds: removedIds })));
     await tx.bookingPassenger.deleteMany({
-      where: {
-        id: { in: existing.slice(allPassengers.length).map((p) => p.id) },
-      },
+      where: { id: { in: removedIds } },
     });
   }
 }
@@ -1305,6 +1427,8 @@ export async function updateBookingAction(
 
   // Read before the transaction: lookups on the shared client inside it hold
   // the transaction open for an extra round trip on a second connection.
+  // Files of passengers removed in this edit, deleted once it has saved.
+  const removedDocFiles: string[] = [];
   const [baggageAllocations, companionFareRates] = await Promise.all([
     listTicketTypeBaggageAllocations(),
     getCompanionFareRates(),
@@ -1483,6 +1607,7 @@ export async function updateBookingAction(
         booking.ticketNumber,
         booking.bookingRef,
         roundTrip,
+        removedDocFiles,
       );
 
       if (sectors?.changed) {
@@ -1549,6 +1674,7 @@ export async function updateBookingAction(
     if (isRedirectError(error)) throw error;
     return failFromUnknown(error, "Failed to update booking");
   }
+  await deleteTravelDocFiles(removedDocFiles);
 
   const refreshed = await prisma.booking.findUnique({
     where: { id: data.id },

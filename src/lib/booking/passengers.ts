@@ -1,3 +1,4 @@
+import { visaExemptionFrom } from "@/lib/travelDocs/rules";
 import { z } from "zod";
 import type { FieldErrors } from "@/lib/forms/formAction";
 import { EMPTY_MEAL, normaliseMeal } from "@/lib/booking/meals";
@@ -185,6 +186,15 @@ export type TravellerDraft = {
   extraBaggageKg?: number;
   extraBaggageLabel?: string;
   extraBaggageUnitCents?: number;
+  /**
+   * Stable key for this traveller's passport / visa uploads (see
+   * lib/travelDocs). Survives passengers being added or removed on the form.
+   */
+  docKey?: string;
+  /** "" when a visa copy is uploaded; otherwise why no visa is needed. */
+  visaNotRequiredReason?: string;
+  /** YYYY-MM-DD; at least 6 months after the travel date (lib/travelDocs/rules). */
+  passportExpiry?: string;
 };
 
 export function travellerDisplayName(t: {
@@ -653,7 +663,24 @@ export function parseOnlineTravellersDraftResult(
         })
       : EMPTY_MEAL;
 
+    const docKey = String(formData.get(`docKey_${i}`) ?? "").trim();
+    if (!/^[A-Za-z0-9_-]{1,40}$/.test(docKey)) {
+      setFieldError(errors, `passportDoc_${i}`, "Please refresh the page and upload the documents again");
+      continue;
+    }
+    const visa = formData.get(`noVisa_${i}`) === "on"
+      ? visaExemptionFrom(String(formData.get(`visaReason_${i}`) ?? ""), String(formData.get(`visaReasonOther_${i}`) ?? ""))
+      : { reason: "", error: null };
+    if (formData.get(`noVisa_${i}`) === "on" && !visa.reason) {
+      setFieldError(errors, `visaReason_${i}`, visa.error ?? "Choose why no visa is needed");
+      continue;
+    }
     out.push({
+      docKey,
+      visaNotRequiredReason: visa.reason,
+      // Raw here; checked against the travel date together with the uploads
+      // (savePassengerDetailsAction) so every passport problem shows at once.
+      passportExpiry: String(formData.get(`passportExpiry_${i}`) ?? "").trim().slice(0, 10),
       passengerType: parsed.data.passengerType,
       title: parsed.data.title,
       firstName: parsed.data.firstName,

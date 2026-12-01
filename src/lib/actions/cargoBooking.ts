@@ -23,6 +23,12 @@ import {
   type FormActionResult,
 } from "@/lib/forms/formAction";
 import { getSiteSettings } from "@/lib/settings";
+import { requestContext } from "@/lib/audit/auditLog";
+import {
+  formatActualKg,
+  tpnPartyForOrigin,
+  type CargoDeclaration,
+} from "@/lib/cargo/declaration";
 import {
   optionSoldOnOrigin,
   quoteCargoWeightOption,
@@ -88,7 +94,16 @@ export async function submitCargoBookingAction(
       );
     }
 
-    const quoted = quoteCargoWeightOption(option, input.actualKg);
+    // Per-kg options charge the actual weight, rounded up to whole kilos.
+    // A fixed band must hold the declared actual weight.
+    if (option.kind !== "per_kg") {
+      const bandLimitKg = Math.max(option.maxKg ?? 0, option.chargeableKg);
+      if (bandLimitKg > 0 && input.actualKg > bandLimitKg) {
+        const message = `Your goods weigh ${formatActualKg(input.actualKg)} — ${option.name} covers up to ${formatActualKg(bandLimitKg)}. Choose a bigger weight option.`;
+        return formFail(message, { actualKg: message, weightOptionId: "Choose a bigger weight option" });
+      }
+    }
+    const quoted = quoteCargoWeightOption(option, Math.ceil(input.actualKg));
     if (!quoted.ok) {
       return formFail(quoted.error, {
         actualKg: quoted.error,
@@ -120,6 +135,22 @@ export async function submitCargoBookingAction(
       option,
       quoted.weightKg,
     );
+
+    const { ipAddress, userAgent } = await requestContext();
+    const declaration: CargoDeclaration = {
+      version: 1,
+      tpnParty: tpnPartyForOrigin(flight.origin),
+      tpn: input.tpn,
+      tpnMissingReason: input.noTpnReason,
+      actualWeightKg: input.actualKg,
+      boxDimensions: input.dimensions,
+      natureOfGoods: input.classification,
+      signedName: input.signedName,
+      signatureDataUrl: input.signatureDataUrl,
+      signedAt: new Date().toISOString(),
+      ipAddress,
+      userAgent,
+    };
 
     parcelNumber = await allocateCargoParcelNumber();
     const gstRateBps = cargoGstRateBpsFromEnv();
@@ -171,6 +202,8 @@ export async function submitCargoBookingAction(
           cargoWeightOptionId: option.id,
           productName: option.name,
           answers: answers as Prisma.InputJsonValue,
+          goodsItems: input.goodsItems as unknown as Prisma.InputJsonValue,
+          declaration: declaration as unknown as Prisma.InputJsonValue,
           submitterName: input.senderName,
           email: input.senderEmail,
           phone: input.senderPhone,

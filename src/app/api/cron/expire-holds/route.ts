@@ -3,6 +3,7 @@ import {
   expireStaleBankHolds,
   expireStaleQuotes,
 } from "@/lib/booking/expireHolds";
+import { purgeAbandonedStagedDocuments } from "@/lib/travelDocs/server";
 
 function authorize(request: Request): NextResponse | null {
   const secret = process.env.CRON_SECRET?.trim();
@@ -33,7 +34,10 @@ export async function GET(request: Request) {
   try {
     const quotes = await expireStaleQuotes();
     const holds = await expireStaleBankHolds();
-    return NextResponse.json({ ok: true, quotes, holds });
+    // Passport / visa copies from checkouts or staff forms that never became
+    // a booking (kept 48 h so a customer can finish later).
+    const abandonedDocuments = await purgeAbandonedStagedDocuments();
+    return NextResponse.json({ ok: true, quotes, holds, abandonedDocuments });
   } catch (error) {
     console.error("expire-holds cron failed", error);
     return NextResponse.json(

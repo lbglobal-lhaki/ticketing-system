@@ -1,3 +1,4 @@
+import { invoiceGstLine } from "@/lib/pricing/invoiceTotals";
 import { readFileSync } from "fs";
 import path from "path";
 import { getBrand } from "@/lib/branding";
@@ -353,6 +354,8 @@ export function renderTravelDocumentHtml(data: BookingDocumentData) {
     gstIncluded: invoice?.gstIncluded ?? false,
     gstOverrideCents: invoice?.gstOverrideCents ?? 0,
   });
+  // Receipt line for GST (online card, staff bookings from 2027, invoices).
+  const gstLine = invoiceGstLine(invoice);
   const fop = paymentMethodLabel(data.paymentMethod);
   const receiptNo = invoice?.invoiceNumber?.trim() || data.bookingRef;
   const endorsement =
@@ -539,6 +542,8 @@ export function renderTravelDocumentHtml(data: BookingDocumentData) {
       isReturn ? pax.seatReturn : pax.seatOutbound
     )?.trim();
     const ticketSeat = noSeat ? "–" : assignedSeat || seat;
+    // Bought online or added by staff — per passenger, on every flight.
+    const extraKg = noSeat ? 0 : Math.max(0, pax.extraBaggageKg ?? 0);
 
     return `
   <section class="sheet ticket">
@@ -588,7 +593,11 @@ export function renderTravelDocumentHtml(data: BookingDocumentData) {
       ticketCode,
       issueDate: data.createdAt,
       seat: ticketSeat,
-      baggage: noSeat ? infantBag.docLabel : includedBaggage,
+      baggage: noSeat
+        ? infantBag.docLabel
+        : extraKg > 0
+          ? `${includedBaggage} + ${extraKg} kg extra`
+          : includedBaggage,
       cabinLine: noSeat ? INFANT_CABIN_LINE : `${CARRY_ON_LABEL} carry-on`,
       assets,
     })}
@@ -643,6 +652,15 @@ export function renderTravelDocumentHtml(data: BookingDocumentData) {
             }
           </div>
           ${
+            extraKg > 0
+              ? `<div class="bag-extra">
+              <span class="cls">EXTRA BAGGAGE PURCHASED</span>
+              <span class="kg">+${esc(String(extraKg))} KG</span>
+              <span class="sub">Checked baggage on top of the fare allowance, on this flight</span>
+            </div>`
+              : ""
+          }
+          ${
             noSeat
               ? `<p class="bag-note">${esc(INFANT_FREE_ITEMS_NOTE)}</p>`
               : ""
@@ -655,6 +673,7 @@ export function renderTravelDocumentHtml(data: BookingDocumentData) {
         <div>Form of Payment: ${esc(fop)}</div>
         <div>Receipt No: ${esc(receiptNo)}</div>
         <div>Fare: AUD ${esc(formatAud(fareCents))}</div>
+        ${gstLine ? `<div>${esc(gstLine.label)}: AUD ${esc(formatAud(gstLine.cents))}</div>` : ""}
         <div>Endorsement / Restrictions: ${esc(endorsement)}</div>
         <div>Total/Transaction Currency: AUD ${esc(formatAud(totals.amountCents))}</div>
         <div>Total Fare and Other Charges: AUD ${esc(formatAud(totals.amountCents))}</div>
@@ -1144,6 +1163,15 @@ export function renderTravelDocumentHtml(data: BookingDocumentData) {
     .bag-card .kg { font-size: 28px; color: #111; line-height: 1.1; margin: 4mm 0 0; }
     .bag-card .cls + .sub { margin-top: 3.4mm; }
     .bag-note { margin: 3mm 0 0; font-size: 12px; line-height: 16px; color: #1a1a1a; }
+    .bag-extra {
+      margin-top: 1.9mm; width: 75.9mm; box-sizing: border-box;
+      border: 1.5px solid ${NAVY}; border-radius: 8px; padding: 2.4mm 3mm;
+      display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 2mm;
+      background: #f3f6fd;
+    }
+    .bag-extra .cls { font-size: 10.5px; font-weight: 700; color: ${NAVY}; letter-spacing: .2px; }
+    .bag-extra .kg { font-size: 22px; font-weight: 700; color: ${NAVY}; grid-row: span 2; }
+    .bag-extra .sub { font-size: 10.5px; color: #333; line-height: 13px; }
 
     .pay-title { margin: 11mm 0 0; font-size: 22px; color: #111; letter-spacing: -0.2px; }
     .pay-lines { margin-top: 4.4mm; font-size: 14px; line-height: 17.9px; color: #1a1a1a; }

@@ -3,6 +3,7 @@ import path from "path";
 import { getBrand } from "@/lib/branding";
 import { CARGO_Q } from "@/lib/cargo/bookingForm";
 import { parseGoodsLines } from "@/lib/cargo/goodsLines";
+import { goodsItemsTotalCents, readGoodsItems } from "@/lib/cargo/declaration";
 import { formatKg } from "@/lib/cargo/capacity";
 import { cargoBtnSnapshot, cargoMoneySnapshot } from "@/lib/cargo/gst";
 import { formatDualCargoPrice } from "@/lib/pricing";
@@ -41,6 +42,10 @@ export type CargoInvoiceSource = {
   paymentStatus?: string | null;
   bookingStatus?: string | null;
   productName: string;
+  /** Itemised goods (bookings from Nov 2026); see lib/cargo/declaration. */
+  goodsItems?: unknown;
+  /** Signed customs declaration (bookings from Nov 2026). */
+  declaration?: unknown;
   createdAt: Date;
   submittedAt: Date | null;
   flight: {
@@ -106,6 +111,11 @@ function takeAnswer(answers: CargoAnswers, ...candidates: string[]) {
     return text;
   }
   return "";
+}
+
+/** "A$300.00" — the declared-value format used on the customs form. */
+function money2(cents: number) {
+  return `A$${(Math.max(0, cents) / 100).toLocaleString("en-AU", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 function money(cents: number) {
@@ -424,28 +434,35 @@ export function renderCargoInvoiceHtml(
       </section>`
     : "";
 
-  // One table row per declared item. A single item keeps the package count
-  // and declared value on its own row; several items get a total row.
+  // One table row per declared item. Itemised bookings (Nov 2026 onwards)
+  // carry each item's quantity and value; older ones are parsed from the
+  // free-text description, where a single item keeps the package count and
+  // declared value on its own row and several items get a total row.
+  const itemised = readGoodsItems(row.goodsItems);
   const parsedGoods = parseGoodsLines(description);
-  const goodsLines = parsedGoods.length > 0 ? parsedGoods : [{ description, qty: "" }];
-  const single = goodsLines.length === 1;
+  const goodsLines =
+    itemised.length > 0
+      ? itemised.map((i) => ({ description: i.description, qty: String(i.quantity), value: money2(i.declaredValueCents) }))
+      : (parsedGoods.length > 0 ? parsedGoods : [{ description, qty: "" }]).map((l) => ({ ...l, value: "" }));
+  const single = goodsLines.length === 1 && itemised.length === 0;
   const goodsRows = goodsLines
     .map(
       (line, i) => `<tr class="fill">
             <td>${i + 1}</td>
             <td>${esc(line.description)}</td>
             <td>${esc(line.qty || (single ? pieces : ""))}</td>
-            <td>${single ? esc(declaredValue) : ""}</td>
+            <td>${esc(line.value || (single ? declaredValue : ""))}</td>
           </tr>`,
     )
     .join("");
+  const totalValue = itemised.length > 0 ? money2(goodsItemsTotalCents(itemised)) : declaredValue;
   const totalRow = single
     ? ""
     : `<tr class="fill total">
             <td></td>
             <td><strong>Total</strong>${pieces ? ` (${esc(pieces)} package${pieces === "1" ? "" : "s"})` : ""}</td>
             <td></td>
-            <td><strong>${esc(declaredValue)}</strong></td>
+            <td><strong>${esc(totalValue)}</strong></td>
           </tr>`;
   const usedRows = goodsLines.length + (single ? 0 : 1);
   const blankLines = Array.from(

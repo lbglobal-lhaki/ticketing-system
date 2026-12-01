@@ -35,13 +35,26 @@ import {
 import {
   flightsOnTrip,
   sellableOptions,
+  optionDisplayName,
   type ExtraBaggageOptionRow,
 } from "@/lib/booking/extraBaggage";
+import { BaggageOptionPicker } from "@/components/BaggageOptionPicker";
+import {
+  PassengerDocsFields,
+  visaDraftFromReason,
+  type PassengerDocsState,
+  type VisaExemptDraft,
+} from "@/components/PassengerDocsFields";
+import type { UploadedDoc } from "@/components/TravelDocUpload";
 
 const fieldClass =
   "mt-1.5 w-full rounded-lg border border-line bg-white px-3.5 py-3 text-sm text-foreground outline-none transition focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/35";
 
-type DraftRow = TravellerDraft & { key: string };
+/** `key` doubles as the traveller's document key (TravellerDraft.docKey). */
+type DraftRow = TravellerDraft & { key: string; visa: VisaExemptDraft };
+
+/** Passport / visa copies already uploaded for this checkout. */
+export type CheckoutStagedDoc = UploadedDoc & { travellerKey: string };
 
 type PassengerDetailsFormProps = {
   quoteId: string;
@@ -71,6 +84,7 @@ type PassengerDetailsFormProps = {
   /** Outbound departure — child/infant age is calculated on this date. */
   ageOnIso?: string;
   error?: string | null;
+  initialDocuments?: CheckoutStagedDoc[];
 };
 
 let keySeq = 0;
@@ -82,6 +96,7 @@ function nextKey(prefix: string) {
 function emptyDraft(type: PassengerType): DraftRow {
   return {
     key: nextKey(type),
+    visa: visaDraftFromReason(""),
     passengerType: type,
     title: "",
     firstName: "",
@@ -91,6 +106,7 @@ function emptyDraft(type: PassengerType): DraftRow {
     email: "",
     phone: "",
     dateOfBirth: "",
+    passportExpiry: "",
     mealPreference: "",
     mealAllergies: "",
     mealNote: "",
@@ -124,7 +140,9 @@ function seedRows(
     rows.push(
       src
         ? {
-            key: nextKey(type),
+            // Reuse the saved key so uploaded documents stay with this person.
+            key: ("docKey" in src && src.docKey) || nextKey(type),
+            visa: visaDraftFromReason("visaNotRequiredReason" in src ? src.visaNotRequiredReason : ""),
             passengerType: type,
             title: src.title || "",
             firstName: src.firstName || "",
@@ -134,6 +152,7 @@ function seedRows(
             email: src.email || "",
             phone: src.phone || "",
             dateOfBirth: src.dateOfBirth || "",
+            passportExpiry: ("passportExpiry" in src && src.passportExpiry) || "",
             mealPreference: src.mealPreference || "",
             mealAllergies: src.mealAllergies || "",
             mealNote: src.mealNote || "",
@@ -170,7 +189,16 @@ export function PassengerDetailsForm({
   companionFareRates,
   ageOnIso,
   error: errorProp,
+  initialDocuments = [],
 }: PassengerDetailsFormProps) {
+  const [docs, setDocs] = useState<Record<string, PassengerDocsState>>(() => {
+    const out: Record<string, PassengerDocsState> = {};
+    for (const d of initialDocuments) {
+      const slot = (out[d.travellerKey] ??= { passport: null, visa: null });
+      slot[d.kind] = d;
+    }
+    return out;
+  });
   const bagOptions = useMemo(() => sellableOptions(baggageOptions), [baggageOptions]);
   const flights = flightsOnTrip(roundTrip);
   const sticky = useStickyAction(savePassengerDetailsAction);
@@ -255,7 +283,7 @@ export function PassengerDetailsForm({
     setInfantRows((rows) => resizeRows(rows, Math.min(9, Math.max(0, n)), "infant"));
   }
 
-  function updateRow(type: PassengerType, key: string, patch: Partial<TravellerDraft>) {
+  function updateRow(type: PassengerType, key: string, patch: Partial<DraftRow>) {
     const apply = (rows: DraftRow[]) =>
       rows.map((r) => (r.key === key ? { ...r, ...patch } : r));
     if (type === "adult") setAdultRows(apply);
@@ -406,6 +434,9 @@ export function PassengerDetailsForm({
           fieldErrors={fieldErrors}
           bagOptions={bagOptions}
           flights={flights}
+          quoteId={quoteId}
+          docs={docs[row.key] ?? { passport: null, visa: null }}
+          onDocs={(next) => setDocs((all) => ({ ...all, [row.key]: next }))}
         />
       ))}
 
@@ -563,13 +594,19 @@ function TravellerCard({
   fieldErrors = {},
   bagOptions,
   flights,
+  quoteId,
+  docs,
+  onDocs,
 }: {
   index: number;
   row: DraftRow;
   isPrimary: boolean;
   fareLabel: string;
   canRemove: boolean;
-  onChange: (patch: Partial<TravellerDraft>) => void;
+  quoteId: string;
+  docs: PassengerDocsState;
+  onDocs: (next: PassengerDocsState) => void;
+  onChange: (patch: Partial<DraftRow>) => void;
   onRemove: () => void;
   ageOnIso?: string;
   fieldErrors?: Record<string, string>;
@@ -591,6 +628,7 @@ function TravellerCard({
   return (
     <section className="rounded-2xl border border-line bg-white shadow-[0_8px_28px_rgba(15,23,42,0.06)]">
       <input type="hidden" name={`travellerType_${i}`} value={row.passengerType} />
+      <input type="hidden" name={`docKey_${i}`} value={row.key} />
       <div
         className={`theme-banner flex w-full items-center justify-between gap-3 px-4 py-3.5 text-white sm:px-5 ${
           expanded ? "rounded-t-2xl" : "rounded-2xl"
@@ -811,6 +849,22 @@ function TravellerCard({
           </div>
         </div>
 
+        <PassengerDocsFields
+          who={[row.firstName, row.lastName === "—" ? "" : row.lastName].filter(Boolean).join(" ") || `passenger ${i + 1}`}
+          uploadFields={{ scope: "checkout", quoteId, travellerKey: row.key }}
+          deleteQuery={`?quoteId=${encodeURIComponent(quoteId)}`}
+          docs={docs}
+          onDocs={onDocs}
+          visa={row.visa}
+          onVisa={(visa) => onChange({ visa })}
+          expiry={row.passportExpiry ?? ""}
+          onExpiry={(passportExpiry) => onChange({ passportExpiry })}
+          travelYmd={ageOnIso?.slice(0, 10)}
+          names={{ noVisa: `noVisa_${i}`, reason: `visaReason_${i}`, other: `visaReasonOther_${i}`, expiry: `passportExpiry_${i}` }}
+          errors={{ passport: err("passportDoc"), visa: err("visaDoc"), reason: err("visaReason"), expiry: err("passportExpiry") }}
+          fieldKeys={{ passport: `passportDoc_${i}`, visa: `visaDoc_${i}`, reason: `visaReason_${i}` }}
+        />
+
         {row.passengerType !== "infant" ? (
           <MealFieldsGroup index={i} row={row} onChange={onChange} />
         ) : null}
@@ -966,44 +1020,29 @@ function ExtraBaggageFieldGroup({
   flights: number;
   onChange: (patch: Partial<TravellerDraft>) => void;
 }) {
-  const selectId = `extra-baggage-${i}`;
   const hintId = `extra-baggage-hint-${i}`;
   const selected = options.find((o) => o.id === row.extraBaggageOptionId);
   return (
     <div>
       <h2 className="font-[family-name:var(--font-syne)] text-lg font-bold text-accent-deep">
-        Extra Baggage
+        Add extra baggage
       </h2>
-      <p id={hintId} className="mt-1 text-sm text-muted">
-        Optional. Add checked baggage on top of the fare allowance. Prices are
-        per passenger, per flight
-        {flights > 1 ? ", so this round trip is charged for both flights" : ""}.
-        You can also add baggage later from Manage booking.
+      <p id={hintId} className="mt-1 mb-4 text-sm text-muted">
+        Optional. Checked baggage on top of the fare allowance. You can also
+        add it later from Manage booking.
       </p>
-      <label htmlFor={selectId} className="mt-4 block text-sm">
-        <span className="font-medium text-foreground">Extra baggage allowance</span>
-        <select
-          id={selectId}
-          name={`extraBaggageOptionId_${i}`}
-          value={row.extraBaggageOptionId || ""}
-          aria-describedby={hintId}
-          onChange={(e) => onChange({ extraBaggageOptionId: e.target.value })}
-          className={fieldClass}
-        >
-          <option value="">No extra baggage</option>
-          {options.map((o) => (
-            <option key={o.id} value={o.id}>
-              {o.label} ({formatAud(o.priceCents)} per flight)
-            </option>
-          ))}
-        </select>
-      </label>
+      <BaggageOptionPicker
+        name={`extraBaggageOptionId_${i}`}
+        value={row.extraBaggageOptionId || ""}
+        onChange={(id) => onChange({ extraBaggageOptionId: id })}
+        options={options}
+        flights={flights}
+        legend={`Extra baggage for passenger ${i + 1}`}
+      />
       {selected ? (
-        <p className="mt-2 text-sm text-foreground">
-          {selected.label} for this passenger:{" "}
-          <span className="font-semibold">
-            {formatAud(selected.priceCents * flights)}
-          </span>
+        <p className="mt-3 text-sm text-foreground" aria-live="polite">
+          {optionDisplayName(selected)} for this passenger:{" "}
+          <span className="font-semibold">{formatAud(selected.priceCents * flights)}</span>
           {flights > 1 ? ` (${formatAud(selected.priceCents)} × ${flights} flights)` : ""}
         </p>
       ) : null}

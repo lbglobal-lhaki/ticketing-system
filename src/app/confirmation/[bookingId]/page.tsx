@@ -6,6 +6,7 @@ import { canAccessBooking, withAccessToken } from "@/lib/documentAccess";
 import { prisma } from "@/lib/db";
 import { airportLabel, formatFlightTime } from "@/lib/format";
 import { formatAud } from "@/lib/pricing";
+import { invoiceGstLine } from "@/lib/pricing/invoiceTotals";
 import {
   CARRY_ON_LABEL,
   partyBaggageSummaryLine,
@@ -101,6 +102,10 @@ export default async function ConfirmationPage({
             cardServiceFeeCents,
         )
       : 0;
+  // Cash / bank-transfer bookings (e.g. made by staff) carry their GST on the
+  // invoice; show it like card bookings do instead of one lump sum.
+  const otherGst =
+    booking.paymentMethod !== "card" ? invoiceGstLine(invoice) : null;
   const seatedPassengers = booking.passengers.filter(
     (p) => p.allocatesSeat && (p.seatOutbound || p.seatReturn),
   );
@@ -296,6 +301,25 @@ export default async function ConfirmationPage({
                 ) : null}
                 <p>
                   <span className="text-muted">Total paid (AUD)</span>{" "}
+                  {formatAud(booking.amountPaidCents)}
+                </p>
+              </>
+            ) : otherGst ? (
+              <>
+                {!otherGst.included ? (
+                  <p>
+                    <span className="text-muted">Ticket fare</span>{" "}
+                    {formatAud(fareOnlyCents)}
+                  </p>
+                ) : null}
+                <p>
+                  <span className="text-muted">{otherGst.label}</span>{" "}
+                  {formatAud(otherGst.cents)}
+                </p>
+                <p>
+                  <span className="text-muted">
+                    {paid ? "Total paid (AUD)" : "Total (AUD)"}
+                  </span>{" "}
                   {formatAud(booking.amountPaidCents)}
                 </p>
               </>

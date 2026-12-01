@@ -1,6 +1,7 @@
 import { createHash } from "crypto";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { quoteTravelDocsProblem } from "@/lib/travelDocs/server";
 import { CardCheckoutForm } from "@/components/checkout/CardCheckoutForm";
 import {
   CheckoutShell,
@@ -38,6 +39,13 @@ export default async function CardCheckoutPage({
   const draft = passengerDraftFromQuote(state.quote);
   if (state.available && !draft.complete) {
     redirect(`/checkout/${quoteId}/passengers`);
+  }
+  // Passport / visa copies must be in before any payment is taken.
+  if (state.available) {
+    const docsProblem = await quoteTravelDocsProblem(quoteId, travellersFromDraft(state.quote.travellersDraft));
+    if (docsProblem) {
+      redirect(`/checkout/${quoteId}/passengers?error=${encodeURIComponent(docsProblem)}`);
+    }
   }
   if (
     CUSTOMER_SEAT_SELECTION_ENABLED &&

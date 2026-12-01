@@ -1,3 +1,4 @@
+import { checkoutStagingKey, linkStagedDocuments, quoteTravelDocsProblem } from "@/lib/travelDocs/server";
 import {
   bankHoldExpiresAt,
   makeAccessToken,
@@ -456,6 +457,20 @@ export async function confirmBooking(input: {
     return { ok: false as const, error: hold.error };
   }
 
+  // Border Force: passport / visa copies for every traveller. Checked before
+  // any payment is taken (card) or the booking is made (bank transfer). Never
+  // blocks a card payment that has already been captured.
+  if (!input.paidCapture && !input.stripePaymentIntentId) {
+    const forDocs = await prisma.priceQuote.findUnique({
+      where: { id: input.quoteId },
+      select: { travellersDraft: true },
+    });
+    const docsProblem = forDocs
+      ? await quoteTravelDocsProblem(input.quoteId, travellersFromDraft(forDocs.travellersDraft))
+      : null;
+    if (docsProblem) return { ok: false as const, error: docsProblem };
+  }
+
   // Read outside the transaction so the surcharge table isn't part of it.
   const seatRates = await getSeatRates();
   const baggageAllocations = await listTicketTypeBaggageAllocations();
@@ -787,6 +802,28 @@ export async function confirmBooking(input: {
             },
           },
         });
+
+        // Attach each traveller's passport / visa copies to their passenger.
+        const createdPassengers = await tx.bookingPassenger.findMany({
+          where: { bookingId: booking.id },
+          select: { id: true, sortOrder: true, fullName: true },
+        });
+        await linkStagedDocuments(
+          tx,
+          checkoutStagingKey(quote.id),
+          createdPassengers.flatMap((p) => {
+            const d = draftList[p.sortOrder];
+            return d?.docKey
+              ? [{
+                  id: p.id,
+                  key: d.docKey,
+                  fullName: p.fullName,
+                  visaNotRequiredReason: d.visaNotRequiredReason ?? "",
+                  passportExpiry: d.passportExpiry ?? "",
+                }]
+              : [];
+          }),
+        );
 
         const identity = defaultInvoiceIdentity();
         const routeLabel = buildRouteLabel({

@@ -1,5 +1,6 @@
 "use client";
 
+import { BookingTravelDocsPanel, type PassengerTravelDoc } from "@/components/admin/BookingTravelDocsPanel";
 import { useEffect, useMemo, useState } from "react";
 import { Combobox, type ComboboxOption } from "@/components/admin/Combobox";
 import { MoneyInput } from "@/components/MoneyInput";
@@ -11,7 +12,7 @@ import { SubmitButton } from "@/components/SubmitButton";
 import { updateBookingAction } from "@/lib/actions/walkIn";
 import { FieldError, labeledControlClass } from "@/components/forms/FieldError";
 import { useStickyAction } from "@/components/forms/useStickyAction";
-import { toDateTimeLocalValue } from "@/lib/datetime";
+import { toDateTimeLocalValue, toFlightYmd } from "@/lib/datetime";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { formatAud } from "@/lib/pricing";
 import { EXTRA_BAG_AUD, extraBaggageCentsForBags } from "@/lib/pricing/baggage";
@@ -26,6 +27,11 @@ import { INFANT_BAGGAGE_POLICY } from "@/lib/fares/baggageAllowance";
 import { SpecialAssistanceFields } from "@/components/SpecialAssistanceFields";
 
 export type EditablePassenger = {
+  id?: string;
+  visaNotRequiredReason?: string;
+  /** YYYY-MM-DD, or "" when not recorded. */
+  passportExpiry?: string;
+  documents?: PassengerTravelDoc[];
   fullName: string;
   email: string;
   phone: string;
@@ -59,6 +65,8 @@ export type EditableBooking = {
   flightId: string;
   returnFlightId: string | null;
   cabinClass: "economy" | "business";
+  /** Outbound departure (stored wall-clock), for the passport 6-month rule. */
+  departureAt?: string;
   passengers: EditablePassenger[];
 };
 
@@ -213,6 +221,24 @@ export function BookingEditModal({
             name="tzOffsetMinutes"
             value={new Date().getTimezoneOffset()}
           />
+
+          {booking.passengers.some((p) => p.id) ? (
+            <BookingTravelDocsPanel
+              travelYmd={booking.departureAt ? toFlightYmd(booking.departureAt) : undefined}
+              passengers={booking.passengers.flatMap((p) =>
+                p.id
+                  ? [{
+                      id: p.id,
+                      fullName: p.fullName,
+                      passengerType: p.passengerType,
+                      visaNotRequiredReason: p.visaNotRequiredReason ?? "",
+                      passportExpiry: p.passportExpiry ?? "",
+                      documents: p.documents ?? [],
+                    }]
+                  : [],
+              )}
+            />
+          ) : null}
 
           <div className="space-y-3 border border-line bg-white/50 p-4">
             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted">

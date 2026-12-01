@@ -78,7 +78,7 @@ export type AdminCargoRow = {
 type AnswerPair = { key: string; value: string };
 type Mode = "closed" | "view" | "edit" | "create" | "emails";
 type CargoSection = "bookings" | "documents";
-type CargoDocTab = "declaration" | "invoice" | "confirmation";
+type CargoDocTab = "customs" | "declaration" | "invoice" | "confirmation";
 
 function cargoDocUrl(
   id: string,
@@ -86,7 +86,9 @@ function cargoDocUrl(
   opts?: { preview?: number; download?: boolean },
 ) {
   const base =
-    tab === "invoice"
+    tab === "customs"
+      ? `/documents/cargo/${id}/declaration`
+      : tab === "invoice"
       ? `/documents/cargo/${id}/invoice`
       : tab === "confirmation"
         ? `/documents/cargo/${id}/confirmation`
@@ -260,7 +262,7 @@ export function CargoAdminPanel({
   const [filter, setFilter] = useState<CargoFilter>("all");
   const [pairs, setPairs] = useState<AnswerPair[]>(DEFAULT_FIELDS);
   const [localError, setLocalError] = useState<string | null>(null);
-  const [docTab, setDocTab] = useState<CargoDocTab>("declaration");
+  const [docTab, setDocTab] = useState<CargoDocTab>("customs");
   const [previewBust, setPreviewBust] = useState(0);
   // Which row + action is in flight (e.g. "abc123:delete") — lets a specific
   // row's button show its own spinner instead of every row dimming the same way.
@@ -353,7 +355,7 @@ export function CargoAdminPanel({
     router.replace(`${pathname}?${params.toString()}`, { scroll: false });
   }
 
-  function openDocuments(id: string, tab: CargoDocTab = "declaration") {
+  function openDocuments(id: string, tab: CargoDocTab = "customs") {
     setLocalError(null);
     setActiveId(id);
     setDocTab(tab);
@@ -1381,6 +1383,17 @@ function CargoDocumentsWorkspace({
           <div className="flex gap-2 overflow-x-auto border-b border-line px-4 py-3 sm:px-5">
             <button
               type="button"
+              onClick={() => onDocTab("customs")}
+              className={`px-3 py-2 text-sm font-semibold transition ${
+                docTab === "customs"
+                  ? "bg-accent-deep text-white"
+                  : "border border-line text-muted hover:border-accent hover:text-foreground"
+              }`}
+            >
+              Customs declaration
+            </button>
+            <button
+              type="button"
               onClick={() => onDocTab("declaration")}
               className={`px-3 py-2 text-sm font-semibold transition ${
                 docTab === "declaration"
@@ -1388,7 +1401,7 @@ function CargoDocumentsWorkspace({
                   : "border border-line text-muted hover:border-accent hover:text-foreground"
               }`}
             >
-              Cargo document
+              Booking form
             </button>
             <button
               type="button"
@@ -1421,7 +1434,9 @@ function CargoDocumentsWorkspace({
                 ? selected.paid && selected.bookingStatus === "confirmed"
                   ? "Official confirmation pack issued after payment verification: cover letter, invoice, and customer terms."
                   : "Official confirmation is available only after payment has been verified."
-                : "Cargo declaration for drop-off and clearance."}
+                : docTab === "customs"
+                  ? "Bhutan Customs declaration: every item with quantity and value, the TPN, and the customer's signature."
+                  : "Full booking form for drop-off: insurance, dangerous goods and office use."}
           </p>
 
           <div className="flex flex-wrap gap-2 px-4 py-3 sm:px-5">

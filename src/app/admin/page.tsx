@@ -1,3 +1,4 @@
+import { randomUUID } from "crypto";
 import { createHash, timingSafeEqual } from "crypto";
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
@@ -25,6 +26,7 @@ import {
 } from "@/lib/analytics/systemAnalytics";
 import { expireStaleHoldsForAdminLoad } from "@/lib/booking/expireHolds";
 import { prisma } from "@/lib/db";
+import { toFlightYmd } from "@/lib/datetime";
 import { recordAudit } from "@/lib/audit/auditLog";
 import { loadAuditLog } from "@/lib/audit/auditQuery";
 import { listCargoWeightOptionsAdmin } from "@/lib/cargo/weightOptions.server";
@@ -46,6 +48,7 @@ import {
   loadSeatReviewQueue,
 } from "@/lib/booking/cancelBooking";
 import { adminLoginSchema } from "@/lib/validation";
+import { staffGstInEffect } from "@/lib/pricing/staffGst";
 
 // Walk-in confirmations and invoice resends generate PDF attachments via
 // headless Chromium, which can take longer than the platform default.
@@ -281,7 +284,15 @@ export default async function AdminPage({
           // A flight sells both cabins — the booked one is its fare release's.
           fareRelease: { select: { cabinClass: true } },
           invoice: { select: { id: true, status: true } },
-          passengers: { orderBy: { sortOrder: "asc" } },
+          passengers: {
+            orderBy: { sortOrder: "asc" },
+            include: {
+              travelDocuments: {
+                select: { id: true, kind: true, fileName: true, sizeBytes: true, contentType: true, passengerName: true },
+                orderBy: { createdAt: "desc" },
+              },
+            },
+          },
         },
       }),
       // Full history — search / reissue travel docs must reach older invoices,
@@ -365,7 +376,8 @@ export default async function AdminPage({
         ? loadOverbookedFlights()
         : Promise.resolve([]),
       countPendingSeatReviews(),
-      requestedTab === "settings"
+      // Settings edits them; the Bookings tab's walk-in form sells them.
+      requestedTab === "settings" || requestedTab === "bookings"
         ? listExtraBaggageOptionsAdmin()
         : Promise.resolve([]),
       requestedTab === "passengers" ? listManifestMonths() : Promise.resolve([]),
@@ -527,6 +539,8 @@ export default async function AdminPage({
           >
           <AdminDashboard
             adminRole={role}
+            staffGstActive={staffGstInEffect()}
+            docStagingSeed={randomUUID().replace(/-/g, "")}
             initialTab={initialTab}
             settings={settings}
             savedMessage={savedMessage}
@@ -593,6 +607,10 @@ export default async function AdminPage({
               invoiceId: b.invoice?.id ?? null,
               invoiceStatus: b.invoice?.status ?? null,
               passengers: b.passengers.map((p) => ({
+                id: p.id,
+                visaNotRequiredReason: p.visaNotRequiredReason,
+                passportExpiry: p.passportExpiry ? toFlightYmd(p.passportExpiry) : "",
+                documents: p.travelDocuments,
                 fullName: p.fullName,
                 email: p.email,
                 phone: p.phone,
@@ -615,6 +633,7 @@ export default async function AdminPage({
                 flightNumber: b.flight.flightNumber,
                 origin: b.flight.origin,
                 destination: b.flight.destination,
+                departureAt: b.flight.departureAt.toISOString(),
                 cabinClass: (b.fareRelease?.cabinClass ?? "economy") as
                   | "economy"
                   | "business",

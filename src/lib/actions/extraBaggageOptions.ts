@@ -10,7 +10,6 @@ import { prisma } from "@/lib/db";
 import {
   EXTRA_BAGGAGE_KG_MAX,
   EXTRA_BAGGAGE_LABEL_MAX,
-  defaultOptionLabel,
 } from "@/lib/booking/extraBaggage";
 import {
   failFromUnknown,
@@ -20,6 +19,9 @@ import {
 } from "@/lib/forms/formAction";
 
 const SETTINGS = "/admin?tab=settings";
+
+/** New options read "Extra 10 kg", matching the client's price list. */
+const defaultOptionLabel = (kg: number) => `Extra ${kg} kg`;
 
 const optionSchema = z.object({
   id: z.string().trim().optional(),
@@ -33,8 +35,17 @@ const optionSchema = z.object({
     .number({ message: "Enter a price" })
     .min(1, "Price must be at least A$1")
     .max(10_000),
+  /** Optional regular price; blank = no "Save" line for customers. */
+  compareAtAud: z.coerce
+    .number({ message: "Enter the regular price, or leave it blank" })
+    .min(0, "Regular price cannot be negative")
+    .max(10_000)
+    .default(0),
   sortOrder: z.coerce.number().int().min(0).max(999).default(0),
   active: z.boolean(),
+}).refine((v) => v.compareAtAud === 0 || v.compareAtAud > v.priceAud, {
+  message: "The regular price must be higher than the online price, or left blank",
+  path: ["compareAtAud"],
 });
 
 // Checkout and Manage booking are rendered per request (session/token
@@ -58,6 +69,7 @@ export async function saveExtraBaggageOptionAction(
     label: formData.get("label") ?? "",
     kg: formData.get("kg"),
     priceAud: formData.get("priceAud"),
+    compareAtAud: String(formData.get("compareAtAud") ?? "").trim() || 0,
     sortOrder: formData.get("sortOrder") || 0,
     active: formData.get("active") === "on" || formData.get("active") === "true",
   });
@@ -68,11 +80,12 @@ export async function saveExtraBaggageOptionAction(
     );
   }
 
-  const { id, kg, priceAud, sortOrder, active } = parsed.data;
+  const { id, kg, priceAud, compareAtAud, sortOrder, active } = parsed.data;
   const data = {
     label: parsed.data.label || defaultOptionLabel(kg),
     kg,
     priceCents: Math.round(priceAud * 100),
+    compareAtPriceCents: Math.round(compareAtAud * 100),
     sortOrder,
     active,
   };

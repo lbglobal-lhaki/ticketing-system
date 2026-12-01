@@ -8,15 +8,26 @@ import { useStickyAction } from "@/components/forms/useStickyAction";
 import { submitCargoBookingAction } from "@/lib/actions/cargoBooking";
 import {
   CARGO_CLASSIFICATIONS,
-  CARGO_DESCRIPTION_MAX,
-  CARGO_DESCRIPTION_MIN,
-  CARGO_DESCRIPTION_REQUIRED_MESSAGE,
   CARGO_HANDLING,
   CARGO_PACKAGING,
   CARGO_PAYMENT_METHODS,
   CARGO_RESTRICTED,
 } from "@/lib/cargo/bookingForm";
 import { formatKg } from "@/lib/cargo/capacity";
+import {
+  CargoItemsEditor,
+  newCargoItem,
+  type CargoItemDraft,
+} from "@/components/cargo/CargoItemsEditor";
+import { SignaturePad } from "@/components/cargo/SignaturePad";
+import {
+  CUSTOMS_DETAIL_NOTE,
+  DECLARATION_STATEMENT,
+  TPN_MAX,
+  TPN_REASON_MAX,
+  tpnPartyForOrigin,
+  type CargoTpnParty,
+} from "@/lib/cargo/declaration";
 import { priceCargoCharges } from "@/lib/cargo/gst";
 import { dualCargoPriceParts } from "@/lib/pricing";
 import {
@@ -142,14 +153,18 @@ function CheckGroup({
   name,
   options,
   columns = 2,
+  invalid,
 }: {
   name: string;
   options: readonly string[];
   columns?: number;
+  invalid?: boolean;
 }) {
   return (
     <div
-      className={`mt-2 grid gap-2 ${columns === 3 ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}
+      data-field-key={name}
+      role="group"
+      className={`mt-2 grid gap-2 rounded-lg ${invalid ? "ring-2 ring-red-300 ring-offset-2" : ""} ${columns === 3 ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}
     >
       {options.map((option) => (
         <label
@@ -165,6 +180,87 @@ function CheckGroup({
           <span>{option}</span>
         </label>
       ))}
+    </div>
+  );
+}
+
+function TpnFields({
+  party,
+  tpn,
+  noTpn,
+  reason,
+  onTpn,
+  onNoTpn,
+  onReason,
+  err,
+}: {
+  party: CargoTpnParty;
+  tpn: string;
+  noTpn: boolean;
+  reason: string;
+  onTpn: (v: string) => void;
+  onNoTpn: (v: boolean) => void;
+  onReason: (v: string) => void;
+  err: (key: string) => string | undefined;
+}) {
+  const who = party === "receiver" ? "receiver" : "sender";
+  return (
+    <div className="sm:col-span-2 rounded-xl border border-accent/30 bg-accent/5 p-4">
+      <p className="text-sm font-medium text-foreground">
+        Bhutan TPN (Taxpayer Number)<span className="text-accent-red"> *</span>
+      </p>
+      <p className="mt-0.5 text-xs text-muted">
+        Required by Bhutan Customs on both routes. On this route it is the {who}&apos;s
+        TPN, because the {who} is in Bhutan.
+      </p>
+      {!noTpn ? (
+        <label className="mt-3 block text-sm">
+          <span className="sr-only">The {who}&apos;s TPN</span>
+          <input
+            name="tpn"
+            value={tpn}
+            onChange={(e) => onTpn(e.target.value)}
+            maxLength={TPN_MAX}
+            autoComplete="off"
+            placeholder={`The ${who}'s TPN`}
+            data-field-key="tpn"
+            aria-invalid={err("tpn") ? true : undefined}
+            className={labeledControlClass(fieldClass, err("tpn"))}
+          />
+          <FieldError error={err("tpn")} />
+        </label>
+      ) : (
+        <input type="hidden" name="tpn" value="" />
+      )}
+      <label className="mt-3 flex items-start gap-2.5 text-sm text-foreground">
+        <input
+          type="checkbox"
+          name="noTpn"
+          checked={noTpn}
+          onChange={(e) => onNoTpn(e.target.checked)}
+          className={checkboxClass}
+        />
+        <span>The {who} doesn&apos;t have a TPN</span>
+      </label>
+      {noTpn ? (
+        <label className="mt-3 block text-sm">
+          <span className="font-medium text-foreground">
+            Why is there no TPN?<span className="text-accent-red"> *</span>
+          </span>
+          <input
+            name="noTpnReason"
+            value={reason}
+            onChange={(e) => onReason(e.target.value)}
+            maxLength={TPN_REASON_MAX}
+            placeholder="e.g. Individual, not registered for tax in Bhutan"
+            data-field-key="noTpnReason"
+            aria-invalid={err("noTpnReason") ? true : undefined}
+            className={labeledControlClass(fieldClass, err("noTpnReason"))}
+          />
+          <span className="mt-1 block text-xs text-muted">Customs see this reason on the declaration.</span>
+          <FieldError error={err("noTpnReason")} />
+        </label>
+      ) : null}
     </div>
   );
 }
@@ -190,6 +286,14 @@ export function CargoBookingForm({
   const [optionId, setOptionId] = useState("");
   const [actualKg, setActualKg] = useState("");
   const [insurance, setInsurance] = useState<"Yes" | "No">("No");
+  const [items, setItems] = useState<CargoItemDraft[]>(() => [newCargoItem(1)]);
+  const [tpn, setTpn] = useState("");
+  const [noTpn, setNoTpn] = useState(false);
+  const [noTpnReason, setNoTpnReason] = useState("");
+  const today = useMemo(
+    () => new Date().toLocaleDateString("en-AU", { day: "numeric", month: "long", year: "numeric" }),
+    [],
+  );
 
   const flight = useMemo(
     () => flights.find((f) => f.id === flightId),
@@ -207,10 +311,17 @@ export function CargoBookingForm({
 
   const selected = offered.find((o) => o.id === optionId) ?? null;
   const enteredKg = Number(actualKg) || 0;
+  // Per-kg options charge the actual weight rounded up to whole kilos.
+  const chargeKg = Math.ceil(enteredKg);
+  const bandLimitKg = selected && selected.kind !== "per_kg"
+    ? Math.max(selected.maxKg ?? 0, selected.chargeableKg)
+    : 0;
+  const overBand = Boolean(selected && bandLimitKg > 0 && enteredKg > bandLimitKg);
+  const tpnParty: CargoTpnParty = tpnPartyForOrigin(flight?.origin ?? "PER");
   const quote = selected
     ? quoteCargoWeightOption(
         selected,
-        selected.kind === "per_kg" ? enteredKg : selected.chargeableKg,
+        selected.kind === "per_kg" ? chargeKg : selected.chargeableKg,
       )
     : null;
   const quoteMoney = quote?.ok
@@ -228,7 +339,7 @@ export function CargoBookingForm({
   const quoteCents = quoteMoney?.totalCents ?? 0;
   const quoteBtnCents = quoteBtnMoney?.totalCents ?? 0;
   const holdKg = selected
-    ? optionHoldKg(selected, selected.kind === "per_kg" ? enteredKg : 0)
+    ? optionHoldKg(selected, selected.kind === "per_kg" ? chargeKg : 0)
     : 0;
   const overCapacity = Boolean(
     flight && selected && holdKg > 0 && holdKg > flight.availableKg,
@@ -402,41 +513,52 @@ export function CargoBookingForm({
           <FieldError error={err("weightOptionId")} />
         </div>
 
-        {selected?.kind === "per_kg" ? (
-          <Field
-            label="Actual weight (kg)"
-            required
-            error={err("actualKg")}
-            hint={
-              selected.maxKg != null
-                ? `Enter ${selected.minKg}–${selected.maxKg} kg`
-                : `Enter at least ${selected.minKg} kg`
+        <Field
+          label="Actual weight (kg)"
+          required
+          error={err("actualKg")}
+          hint={
+            selected?.kind === "per_kg"
+              ? `Charged per kg, rounded up to the next whole kg. ${
+                  selected.maxKg != null
+                    ? `Enter ${selected.minKg}–${selected.maxKg} kg.`
+                    : `At least ${selected.minKg} kg.`
+                }`
+              : selected
+                ? `What your goods actually weigh. ${selected.name} covers up to ${bandLimitKg} kg.`
+                : "What your goods actually weigh, as shown on the scale."
+          }
+          wide
+        >
+          <input
+            name="actualKg"
+            type="number"
+            inputMode="decimal"
+            min={0.1}
+            step={0.1}
+            max={
+              selected?.kind === "per_kg" && flight
+                ? Math.min(flight.availableKg, selected.maxKg ?? flight.availableKg)
+                : undefined
             }
-            wide
+            value={actualKg}
+            onChange={(e) => setActualKg(e.target.value)}
+            required
+            data-field-key="actualKg"
+            aria-invalid={err("actualKg") || overBand ? true : undefined}
+            className={labeledControlClass(fieldClass, err("actualKg"))}
+          />
+        </Field>
+
+        {overBand && selected ? (
+          <p
+            role="alert"
+            className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800 sm:col-span-2"
           >
-            <input
-              name="actualKg"
-              type="number"
-              min={selected.minKg}
-              max={
-                flight
-                  ? Math.min(
-                      flight.availableKg,
-                      selected.maxKg ?? flight.availableKg,
-                    )
-                  : selected.maxKg ?? undefined
-              }
-              value={actualKg}
-              onChange={(e) => setActualKg(e.target.value)}
-              required
-              data-field-key="actualKg"
-              aria-invalid={err("actualKg") ? true : undefined}
-              className={labeledControlClass(fieldClass, err("actualKg"))}
-            />
-          </Field>
-        ) : (
-          <input type="hidden" name="actualKg" value="0" />
-        )}
+            {selected.name} covers up to {bandLimitKg} kg, but your goods weigh {enteredKg} kg.
+            Choose a bigger weight option.
+          </p>
+        ) : null}
 
         {overCapacity && flight ? (
           <p
@@ -484,37 +606,34 @@ export function CargoBookingForm({
         ) : null}
 
         <Field
-          label="Dimensions (length × width × height)"
-          hint="Per package, in centimetres — e.g. 60 × 40 × 40"
+          label="Box dimensions (length × width × height)"
+          required
+          hint="In centimetres, e.g. 60 × 40 × 40. Several boxes: list each, e.g. 2 × (60 × 40 × 40)"
           error={err("dimensions")}
+          wide
         >
           <input
             name="dimensions"
+            required
+            minLength={3}
+            maxLength={200}
             data-field-key="dimensions"
+            aria-invalid={err("dimensions") ? true : undefined}
             className={labeledControlClass(fieldClass, err("dimensions"))}
           />
         </Field>
 
-        <Field
-          label="Declared value (AUD)"
-          hint="Used for customs and insurance"
-          error={err("declaredValueAud")}
-        >
-          <input
-            name="declaredValueAud"
-            type="number"
-            min={0}
-            step="0.01"
-            defaultValue={0}
-            data-field-key="declaredValueAud"
-            className={labeledControlClass(fieldClass, err("declaredValueAud"))}
-          />
-        </Field>
-
         <div className="sm:col-span-2">
-          <p className="text-sm font-medium text-foreground">Type of goods</p>
+          <p className="text-sm font-medium text-foreground">
+            Nature of goods<span className="text-accent-red"> *</span>
+          </p>
           <p className="text-xs text-muted">Tick all that apply.</p>
-          <CheckGroup name="classification" options={CARGO_CLASSIFICATIONS} />
+          <CheckGroup
+            name="classification"
+            options={CARGO_CLASSIFICATIONS}
+            invalid={Boolean(err("classification"))}
+          />
+          <FieldError error={err("classification")} />
         </div>
 
         <div
@@ -522,41 +641,11 @@ export function CargoBookingForm({
           className="sm:col-span-2 rounded-xl border border-accent/30 bg-accent/5 px-4 py-3 text-sm text-foreground"
         >
           <p>
-            <strong>Important:</strong> Please ensure that you declare all items
-            accurately and provide a detailed description of the contents of
-            your cargo, including the quantity of each item. For example:{" "}
-            <em>T-shirt – 7 nos.</em>
+            <strong>Important:</strong> <em>{CUSTOMS_DETAIL_NOTE}</em>
           </p>
         </div>
 
-        <Field
-          label="Description of goods"
-          required
-          error={err("description")}
-          hint="Put each item on its own line with its quantity. There is no length limit."
-          wide
-        >
-          <textarea
-            name="description"
-            rows={6}
-            required
-            minLength={CARGO_DESCRIPTION_MIN}
-            maxLength={CARGO_DESCRIPTION_MAX}
-            data-field-key="description"
-            aria-invalid={err("description") ? true : undefined}
-            aria-describedby="cargo-description-note"
-            // Browser validation shows the client's wording, not the generic
-            // "Please fill out this field." The server enforces the same rule.
-            onInvalid={(e) =>
-              e.currentTarget.setCustomValidity(
-                CARGO_DESCRIPTION_REQUIRED_MESSAGE,
-              )
-            }
-            onInput={(e) => e.currentTarget.setCustomValidity("")}
-            className={labeledControlClass(fieldClass, err("description"))}
-            placeholder={"e.g. T-shirt – 7 nos.\nPackaged tea – 3 boxes\nHandwoven scarf – 2 nos."}
-          />
-        </Field>
+        <CargoItemsEditor items={items} onChange={setItems} fieldErrors={sticky.fieldErrors} />
 
         <Field label="Packaging type" error={err("packaging")}>
           <select
@@ -664,6 +753,18 @@ export function CargoBookingForm({
             className={labeledControlClass(fieldClass, err("senderPassport"))}
           />
         </Field>
+        {tpnParty === "sender" ? (
+          <TpnFields
+            party="sender"
+            tpn={tpn}
+            noTpn={noTpn}
+            reason={noTpnReason}
+            onTpn={setTpn}
+            onNoTpn={setNoTpn}
+            onReason={setNoTpnReason}
+            err={err}
+          />
+        ) : null}
       </Section>
 
       <Section
@@ -733,6 +834,18 @@ export function CargoBookingForm({
             className={labeledControlClass(fieldClass, err("relationship"))}
           />
         </Field>
+        {tpnParty === "receiver" ? (
+          <TpnFields
+            party="receiver"
+            tpn={tpn}
+            noTpn={noTpn}
+            reason={noTpnReason}
+            onTpn={setTpn}
+            onNoTpn={setNoTpn}
+            onReason={setNoTpnReason}
+            err={err}
+          />
+        ) : null}
       </Section>
 
       <Section
@@ -859,6 +972,38 @@ export function CargoBookingForm({
         />
       </Section>
 
+      <Section
+        step={7}
+        title="Customs declaration and signature"
+        description="Bhutan Customs requires a signed declaration for every shipment."
+      >
+        <div className="sm:col-span-2 rounded-xl border border-line bg-background px-4 py-3 text-sm text-foreground">
+          {DECLARATION_STATEMENT}
+        </div>
+        <Field label="Full name of the person signing" required error={err("signedName")}>
+          <input
+            name="signedName"
+            required
+            autoComplete="name"
+            data-field-key="signedName"
+            aria-invalid={err("signedName") ? true : undefined}
+            className={labeledControlClass(fieldClass, err("signedName"))}
+          />
+        </Field>
+        <div className="block text-sm">
+          <span className="font-medium text-foreground">Date</span>
+          <p className="mt-1.5 rounded-lg border border-line bg-background px-3.5 py-3 text-sm text-foreground">
+            {today}
+          </p>
+        </div>
+        <div className="sm:col-span-2">
+          <p className="mb-2 text-sm font-medium text-foreground">
+            Signature<span className="text-accent-red"> *</span>
+          </p>
+          <SignaturePad name="signatureDataUrl" error={err("signatureDataUrl")} />
+        </div>
+      </Section>
+
       {sticky.formError ? (
         <p
           role="alert"
@@ -873,7 +1018,7 @@ export function CargoBookingForm({
           pending={sticky.pending}
           pendingLabel="Submitting…"
           busyLabel="Sending your cargo booking…"
-          disabled={!selected || quoteCents <= 0 || overCapacity}
+          disabled={!selected || quoteCents <= 0 || overCapacity || overBand}
           className="btn-cta min-h-12 w-full px-10 text-sm disabled:cursor-not-allowed disabled:opacity-70 sm:w-auto"
         >
           Submit booking request

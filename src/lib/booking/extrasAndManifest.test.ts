@@ -11,10 +11,6 @@ import {
 } from "@/lib/booking/extraBaggage";
 import { formatMeal, normaliseMeal, MEAL_ALLERGIES_MAX } from "@/lib/booking/meals";
 import { monthRange, parseSectorKey } from "@/lib/booking/passengerManifest.shared";
-import {
-  CARGO_DESCRIPTION_REQUIRED_MESSAGE,
-  cargoBookingSchema,
-} from "@/lib/cargo/bookingForm";
 import { parseGoodsLines } from "@/lib/cargo/goodsLines";
 import { extraBaggageRows } from "@/lib/documents/airfareInvoice";
 
@@ -23,6 +19,7 @@ const opt = (over: Partial<ExtraBaggageOptionRow> = {}): ExtraBaggageOptionRow =
   label: "+10 kg",
   kg: 10,
   priceCents: 6000,
+  compareAtPriceCents: 0,
   active: true,
   sortOrder: 0,
   ...over,
@@ -119,24 +116,7 @@ test("monthRange and parseSectorKey reject malformed input", () => {
 
 /* ------------------------------------------------------------- cargo */
 
-test("cargo description is required, with the client's wording", () => {
-  const base = {
-    flightId: "f", weightOptionId: "w", pieces: 1, declaredValueAud: 0,
-    senderName: "A", senderAddress: "A st", senderPhone: "123456", senderEmail: "a@b.co",
-    receiverName: "B", receiverAddress: "B st", receiverPhone: "123456", receiverEmail: "",
-    biosecurityDeclared: true, paymentMethod: "Bank transfer", termsAccepted: true,
-    // Optional text fields: the real form always posts them, empty or not.
-    dimensions: "", packaging: "", senderCompany: "", senderCity: "", senderCountry: "",
-    senderPassport: "", receiverCompany: "", receiverPassport: "", relationship: "",
-  };
-  for (const description of ["", "   ", "-", undefined]) {
-    const parsed = cargoBookingSchema.safeParse({ ...base, description });
-    assert.equal(parsed.success, false);
-    const issue = parsed.success ? null : parsed.error.issues.find((i) => i.path[0] === "description");
-    assert.equal(issue?.message, CARGO_DESCRIPTION_REQUIRED_MESSAGE);
-  }
-  assert.equal(cargoBookingSchema.safeParse({ ...base, description: "T-shirt – 7 nos." }).success, true);
-});
+// Cargo declaration rules (items, TPN, signature): src/lib/cargo/declaration.test.ts.
 
 /* ------------------------------------------------- cargo goods lines */
 

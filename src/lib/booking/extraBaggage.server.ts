@@ -7,6 +7,7 @@ const select = {
   label: true,
   kg: true,
   priceCents: true,
+  compareAtPriceCents: true,
   active: true,
   sortOrder: true,
 } as const;

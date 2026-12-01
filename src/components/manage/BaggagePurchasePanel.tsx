@@ -10,6 +10,7 @@ import {
 } from "@/lib/actions/manageBooking";
 import type { ExtraBaggageOptionRow } from "@/lib/booking/extraBaggage";
 import { formatAud } from "@/lib/pricing";
+import { BaggageOptionPicker } from "@/components/BaggageOptionPicker";
 
 const fieldClass =
   "mt-1.5 w-full rounded-lg border border-line bg-white px-3.5 py-3 text-sm text-foreground outline-none transition focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/35 disabled:bg-background disabled:text-muted";
@@ -116,39 +117,32 @@ export function BaggagePurchasePanel({
       <fieldset disabled={Boolean(started)} className="space-y-4">
         <legend className="sr-only">Choose extra baggage for each passenger</legend>
         {passengers.map((p) => {
-          const selectId = `bag-${p.id}`;
           const chosen = options.find((o) => o.id === picks[p.id]);
           return (
             <div key={p.id} className="rounded-xl border border-line bg-white p-4">
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
                 <p className="font-medium text-foreground">{p.name}</p>
                 <p className="text-xs text-muted">{p.typeLabel}</p>
               </div>
               {p.existing ? (
-                <p className="mt-2 text-sm text-muted">Already added: {p.existing}</p>
+                <p className="text-sm text-muted">Already added: {p.existing}</p>
               ) : (
-                <label htmlFor={selectId} className="mt-2 block text-sm">
-                  <span className="text-muted">Extra baggage</span>
-                  <select
-                    id={selectId}
+                <>
+                  <BaggageOptionPicker
+                    name={`bag-${p.id}`}
                     value={picks[p.id] ?? ""}
-                    onChange={(e) => setPicks((prev) => ({ ...prev, [p.id]: e.target.value }))}
-                    className={fieldClass}
-                  >
-                    <option value="">No extra baggage</option>
-                    {options.map((o) => (
-                      <option key={o.id} value={o.id}>
-                        {o.label} ({formatAud(o.priceCents)} per flight)
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(id) => setPicks((prev) => ({ ...prev, [p.id]: id }))}
+                    options={options}
+                    flights={flights}
+                    legend={`Extra baggage for ${p.name}`}
+                  />
                   {chosen ? (
-                    <span className="mt-1.5 block text-foreground">
+                    <p className="mt-2 text-sm text-foreground">
                       {formatAud(chosen.priceCents * flights)}
                       {flights > 1 ? ` for ${flights} flights` : ""}
-                    </span>
+                    </p>
                   ) : null}
-                </label>
+                </>
               )}
             </div>
           );

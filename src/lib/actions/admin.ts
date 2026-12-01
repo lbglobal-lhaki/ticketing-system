@@ -1,5 +1,6 @@
 "use server";
 
+import { deleteTravelDocFiles, travelDocFilesFor } from "@/lib/travelDocs/server";
 import { formatAud } from "@/lib/pricing";
 import { recordAudit } from "@/lib/audit/auditLog";
 import { requireAdmin, requireFullAdmin } from "@/lib/adminAuth";
@@ -603,6 +604,7 @@ export async function purgeFlightAction(formData: FormData) {
     },
   });
 
+  let docFiles: string[] = [];
   await prisma.$transaction(
     async (tx) => {
       for (const booking of bookings) {
@@ -663,6 +665,7 @@ export async function purgeFlightAction(formData: FormData) {
       }
 
       if (bookings.length) {
+        docFiles = await travelDocFilesFor(tx, { bookingIds: bookings.map((b) => b.id) });
         // Cascades each booking's invoice via the Invoice.bookingId FK.
         await tx.booking.deleteMany({
           where: { id: { in: bookings.map((b) => b.id) } },
@@ -678,6 +681,8 @@ export async function purgeFlightAction(formData: FormData) {
     },
     { maxWait: 20_000, timeout: 60_000 },
   );
+  // Passport / visa files of the erased bookings (rows went with them).
+  await deleteTravelDocFiles(docFiles);
 
   revalidateFlightPages();
   await recordAudit({ action: "flight.delete_permanently", entityType: "flight", formData: formData });

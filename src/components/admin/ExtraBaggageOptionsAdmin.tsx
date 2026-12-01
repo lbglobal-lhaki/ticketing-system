@@ -16,6 +16,8 @@ import {
 import {
   EXTRA_BAGGAGE_KG_MAX,
   EXTRA_BAGGAGE_LABEL_MAX,
+  maxSavingPercent,
+  optionSavingCents,
   type ExtraBaggageOptionRow,
 } from "@/lib/booking/extraBaggage";
 import { formatAud } from "@/lib/pricing";
@@ -44,11 +46,15 @@ export function ExtraBaggageOptionsAdmin({
         Passengers choose one option each, at checkout or later from Manage
         booking, and pay by card. The price is per passenger, per flight, so a
         round trip pays it twice. Changing a price only affects new purchases.
+        Staff bookings use the same options and prices. Add a regular price to
+        show customers how much they save by booking online.
       </p>
       <p className="mt-2 text-sm text-foreground">
         {live.length === 0
           ? "Nothing is on sale yet. Add an option below to switch extra baggage on."
-          : `${live.length} option${live.length === 1 ? "" : "s"} on sale.`}
+          : `${live.length} option${live.length === 1 ? "" : "s"} on sale${
+              maxSavingPercent(live) > 0 ? ` · customers see “Save up to ${maxSavingPercent(live)}% online”` : ""
+            }.`}
       </p>
 
       <ul className="mt-4 space-y-3">
@@ -73,6 +79,7 @@ function OptionForm({ option }: { option?: ExtraBaggageOptionRow }) {
     kg: `${base}-kg`,
     label: `${base}-label`,
     price: `${base}-price`,
+    regular: `${base}-regular`,
     sort: `${base}-sort`,
   };
   const isNew = !option;
@@ -96,11 +103,14 @@ function OptionForm({ option }: { option?: ExtraBaggageOptionRow }) {
         {option ? (
           <span className="text-xs text-muted">
             {formatAud(option.priceCents)} per passenger, per flight
+            {optionSavingCents(option) > 0
+              ? ` · saves ${formatAud(optionSavingCents(option))} on the regular ${formatAud(option.compareAtPriceCents)}`
+              : ""}
           </span>
         ) : null}
       </div>
 
-      <form onSubmit={sticky.onSubmit} className="grid gap-3 sm:grid-cols-[7rem_minmax(0,1fr)_9rem_6rem_auto] sm:items-end">
+      <form onSubmit={sticky.onSubmit} className="grid gap-3 sm:grid-cols-[6rem_minmax(0,1fr)_8.5rem_8.5rem_5rem] lg:grid-cols-[6rem_minmax(0,1fr)_8.5rem_8.5rem_5rem_auto] sm:items-end">
         {option ? <input type="hidden" name="id" value={option.id} /> : null}
         <div className="space-y-1">
           <label htmlFor={ids.kg} className="block text-xs font-medium uppercase tracking-[0.08em] text-muted">
@@ -130,7 +140,7 @@ function OptionForm({ option }: { option?: ExtraBaggageOptionRow }) {
             name="label"
             maxLength={EXTRA_BAGGAGE_LABEL_MAX}
             defaultValue={option?.label ?? ""}
-            placeholder="e.g. +10 kg (blank uses the kg)"
+            placeholder="e.g. Extra 10 kg (blank uses the kg)"
             className={inputClass}
           />
         </div>
@@ -149,6 +159,24 @@ function OptionForm({ option }: { option?: ExtraBaggageOptionRow }) {
           <FieldError error={err("priceAud")} />
         </div>
         <div className="space-y-1">
+          <label htmlFor={ids.regular} className="block text-xs font-medium uppercase tracking-[0.08em] text-muted">
+            Regular price (AUD)
+          </label>
+          <MoneyInput
+            id={ids.regular}
+            name="compareAtAud"
+            placeholder="Optional"
+            defaultValue={option && option.compareAtPriceCents > 0 ? (option.compareAtPriceCents / 100).toFixed(2) : ""}
+            aria-invalid={err("compareAtAud") ? true : undefined}
+            aria-describedby={`${ids.regular}-hint`}
+            className={inputClass}
+          />
+          <span id={`${ids.regular}-hint`} className="sr-only">
+            Optional. When higher than the online price, customers see how much they save.
+          </span>
+          <FieldError error={err("compareAtAud")} />
+        </div>
+        <div className="space-y-1">
           <label htmlFor={ids.sort} className="block text-xs font-medium uppercase tracking-[0.08em] text-muted">
             Order
           </label>
@@ -163,7 +191,7 @@ function OptionForm({ option }: { option?: ExtraBaggageOptionRow }) {
             className={inputClass}
           />
         </div>
-        <div className="flex flex-wrap items-center gap-3 sm:justify-end">
+        <div className="flex flex-wrap items-center gap-3 sm:col-span-full sm:justify-end lg:col-span-1">
           <label className="inline-flex min-h-10 items-center gap-2 text-sm text-foreground">
             <input
               type="checkbox"
@@ -182,7 +210,7 @@ function OptionForm({ option }: { option?: ExtraBaggageOptionRow }) {
           </SubmitButton>
         </div>
         {sticky.formError ? (
-          <p role="alert" className="text-sm text-accent-red sm:col-span-5">
+          <p role="alert" className="text-sm text-accent-red sm:col-span-full">
             {sticky.formError}
           </p>
         ) : null}

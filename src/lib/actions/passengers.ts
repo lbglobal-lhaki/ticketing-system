@@ -9,8 +9,12 @@ import {
   parseOnlineTravellersDraftResult,
   partyFareCents,
   seatedCountFromMix,
+  travellerDisplayName,
   type TravellerDraft,
 } from "@/lib/booking/passengers";
+import { missingTravelDocs, passportExpiryCheck } from "@/lib/travelDocs/rules";
+import { toFlightYmd } from "@/lib/datetime";
+import { checkoutStagingKey, listStagedDocuments } from "@/lib/travelDocs/server";
 import { specialAssistanceToJson } from "@/lib/booking/specialAssistance";
 import { NO_EXTRA_BAGGAGE, pickFromOption } from "@/lib/booking/extraBaggage";
 import { listSellableExtraBaggageOptions } from "@/lib/booking/extraBaggage.server";
@@ -93,9 +97,34 @@ export async function savePassengerDetailsAction(
     if (!parsedTravellers.ok) {
       return formFail(parsedTravellers.error, parsedTravellers.fieldErrors);
     }
+    // Border Force: every passenger's passport copy and expiry (6 months past
+    // the travel date), and a visa grant unless they said why none is needed —
+    // all reported together, before the booking can go any further.
+    const staged = await listStagedDocuments(checkoutStagingKey(quoteId));
+    const indexOfKey = new Map(parsedTravellers.travellers.map((t, i) => [t.docKey ?? "", String(i)]));
+    const labelOf = (t: TravellerDraft, i: number) => travellerDisplayName(t).trim() || `passenger ${i + 1}`;
+    const passportProblems = missingTravelDocs(
+      parsedTravellers.travellers.map((t, i) => ({
+        key: String(i),
+        label: labelOf(t, i),
+        visaExemptReason: t.visaNotRequiredReason ?? "",
+      })),
+      staged.flatMap((d) =>
+        indexOfKey.has(d.travellerKey) ? [{ travellerKey: indexOfKey.get(d.travellerKey)!, kind: d.kind }] : [],
+      ),
+    );
+    const travelYmd = quote.flight ? toFlightYmd(quote.flight.departureAt) : "";
+    const checkedTravellers = parsedTravellers.travellers.map((t, i) => {
+      const expiry = passportExpiryCheck(t.passportExpiry ?? "", travelYmd, labelOf(t, i));
+      if (expiry.error) passportProblems[`passportExpiry_${i}`] = expiry.error;
+      return { ...t, passportExpiry: expiry.ymd };
+    });
+    if (Object.keys(passportProblems).length > 0) {
+      return formFail(Object.values(passportProblems)[0]!, passportProblems);
+    }
     // Price extra baggage from the live admin options — never from the form.
     const baggageOptions = await listSellableExtraBaggageOptions();
-    const travellers = parsedTravellers.travellers.map((t, i) => {
+    const travellers = checkedTravellers.map((t, i) => {
       const prev = Array.isArray(quote.travellersDraft)
         ? (quote.travellersDraft as TravellerDraft[])[i]
         : undefined;

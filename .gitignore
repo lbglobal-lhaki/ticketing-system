@@ -55,3 +55,6 @@ next-env.d.ts
 .windsurf/
 skills-lock.json
 /backups/
+
+# Passport / visa copies when stored locally (dev and tests) — personal data
+/.data/

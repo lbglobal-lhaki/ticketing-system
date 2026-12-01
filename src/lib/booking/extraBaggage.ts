@@ -12,6 +12,8 @@ export type ExtraBaggageOptionRow = {
   kg: number;
   /** Per passenger, per flight (AUD cents). */
   priceCents: number;
+  /** Regular (non-online) price for the same kg; 0 = no "Save" shown. */
+  compareAtPriceCents: number;
   active: boolean;
   sortOrder: number;
 };
@@ -40,6 +42,28 @@ export const EXTRA_BAGGAGE_LABEL_MAX = 40;
 
 export function defaultOptionLabel(kg: number) {
   return `+${kg} kg`;
+}
+
+/** Customer-facing name, e.g. "Extra 10 kg". */
+export function optionDisplayName(o: Pick<ExtraBaggageOptionRow, "label" | "kg">) {
+  return o.label.trim() || `Extra ${o.kg} kg`;
+}
+
+/** How much cheaper than the regular price, per flight (0 when not cheaper). */
+export function optionSavingCents(o: Pick<ExtraBaggageOptionRow, "priceCents" | "compareAtPriceCents">) {
+  return Math.max(0, (o.compareAtPriceCents ?? 0) - o.priceCents);
+}
+
+/** Biggest saving across options, as a whole percent (for "Save up to 32% online"). */
+export function maxSavingPercent(options: Array<Pick<ExtraBaggageOptionRow, "priceCents" | "compareAtPriceCents">>) {
+  let best = 0;
+  for (const o of options) {
+    const saving = optionSavingCents(o);
+    if (saving > 0 && o.compareAtPriceCents > 0) {
+      best = Math.max(best, Math.round((saving / o.compareAtPriceCents) * 100));
+    }
+  }
+  return best;
 }
 
 /** Only options a customer may buy right now. */
@@ -110,14 +134,18 @@ export function quoteExtraBaggageCents(quote: {
   return draftExtraBaggageCents(quote.travellersDraft, roundTrip);
 }
 
-/** "+10 kg" / "+10 kg (A$60.00)" style text for documents and lists. */
+/**
+ * "+10 kg" for documents and lists. Always the weight, whatever the option is
+ * called ("Extra 10 kg" reads badly inside "Extra baggage …" lines); the
+ * option's own name is only shown in the picker.
+ */
 export function extraBaggageText(p: {
   extraBaggageKg?: number | null;
   extraBaggageLabel?: string | null;
 }): string {
   const kg = Math.max(0, p.extraBaggageKg ?? 0);
   if (kg <= 0) return "";
-  return p.extraBaggageLabel?.trim() || defaultOptionLabel(kg);
+  return defaultOptionLabel(kg);
 }
 
 /**

@@ -7,6 +7,12 @@ datasource db {
   provider = "postgresql"
 }
 
+/// Copies of identity documents a passenger uploads before booking.
+enum TravelDocumentKind {
+  passport
+  visa
+}
+
 enum CabinClass {
   economy
   business
@@ -377,6 +383,15 @@ model BookingPassenger {
   passportNumber String        @default("")
   nationality    String        @default("")
   passengerType  PassengerType @default(adult)
+  /// Why no visa grant was uploaded ("" = a visa copy is on file). Set when
+  /// the passenger ticked "No visa needed", e.g. a citizen travelling home.
+  visaNotRequiredReason String  @default("")
+  /// Passport expiry (calendar date, stored at UTC noon like dateOfBirth).
+  /// Must be at least 6 months after the outbound travel date. Null only on
+  /// bookings made before this was required.
+  passportExpiry DateTime?
+  /// Passport and visa copies (Border Force requirement, Dec 2026).
+  travelDocuments TravelDocument[]
   /// Required for child/infant. Age on the outbound departure date decides
   /// the type: under 2 = infant, 2–11 = child. Adults leave this null.
   dateOfBirth    DateTime?
@@ -419,6 +434,9 @@ model ExtraBaggageOption {
   label      String
   kg         Int
   priceCents Int
+  /// Regular (non-online) price for the same kg, per flight. When higher than
+  /// priceCents the customer sees "Save AUD …". 0 = no comparison shown.
+  compareAtPriceCents Int @default(0)
   active     Boolean  @default(true)
   sortOrder  Int      @default(0)
   createdAt  DateTime @default(now())
@@ -618,6 +636,12 @@ model CargoSubmission {
   productName      String                @default("")
   /// Full map of form question title → answer
   answers          Json
+  /// Itemised goods for customs: [{ description, quantity, declaredValueCents }].
+  /// Null on bookings made before itemised declarations (Nov 2026).
+  goodsItems       Json?
+  /// Customs declaration: Bhutan TPN (or why none), actual weight, box
+  /// dimensions, nature of goods and the customer's signature record.
+  declaration      Json?
   /// Legacy — set only on rows ingested from the retired Google Form.
   googleResponseId String?               @unique
   notes            String?
@@ -843,4 +867,36 @@ model DeletedRecord {
 
   @@index([entityType, deletedAt])
   @@index([deletedAt])
+}
+
+/// A passenger's passport or visa copy. The file itself lives in private
+/// storage (lib/travelDocs/storage.ts); this row only points at it.
+///
+/// While a booking is being made the copy is "staged": `stagingKey` names the
+/// checkout ("quote:<id>") or staff form ("walkin:<token>") and `travellerKey`
+/// the passenger on it. When the booking is created it is attached to the
+/// BookingPassenger and the staging fields are cleared. Copies are kept until
+/// an admin deletes them (or the booking); abandoned staged copies are purged.
+model TravelDocument {
+  id                 String             @id @default(cuid())
+  kind               TravelDocumentKind
+  stagingKey         String?
+  travellerKey       String             @default("")
+  bookingPassengerId String?
+  bookingPassenger   BookingPassenger?  @relation(fields: [bookingPassengerId], references: [id], onDelete: Cascade)
+  storageKey         String             @unique
+  /// Whose document it was uploaded as — staff are warned if the passenger
+  /// on the booking is later renamed to someone else.
+  passengerName      String             @default("")
+  fileName           String
+  contentType        String
+  sizeBytes          Int
+  sha256             String
+  /// "customer", "admin" or "sub_admin".
+  uploadedBy         String
+  createdAt          DateTime           @default(now())
+
+  @@index([stagingKey, travellerKey])
+  @@index([bookingPassengerId])
+  @@index([createdAt])
 }

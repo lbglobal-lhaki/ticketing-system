@@ -696,7 +696,7 @@ export function extraBaggageRows(
   }
 
   const rows: BaggageRow[] = online.map((p) => {
-    const size = p.extraBaggageLabel?.trim() || (p.extraBaggageKg ? `+${p.extraBaggageKg} kg` : "");
+    const size = p.extraBaggageKg ? `+${p.extraBaggageKg} kg` : p.extraBaggageLabel?.trim() || "";
     const cents = p.extraBaggageCents ?? 0;
     return {
       name: `Extra Baggage${size ? ` (${size})` : ""} — ${p.fullName}`,

@@ -10,6 +10,7 @@ import {
 import { getCheckoutQuoteState } from "@/lib/checkout/loadQuote";
 import { listSellableExtraBaggageOptions } from "@/lib/booking/extraBaggage.server";
 import { getCompanionFareRates } from "@/lib/settings";
+import { checkoutStagingKey, listStagedDocuments } from "@/lib/travelDocs/server";
 
 export default async function PassengerDetailsPage({
   params,
@@ -26,6 +27,8 @@ export default async function PassengerDetailsPage({
     getCompanionFareRates(),
   ]);
   if (!state) notFound();
+  // Only ever list a visitor's own uploads (another session can open the URL).
+  const stagedDocuments = state.owned ? await listStagedDocuments(checkoutStagingKey(quoteId)) : [];
 
   const q = state.quote;
   const changeHref = q.returnFlightId
@@ -71,6 +74,7 @@ export default async function PassengerDetailsPage({
                 unitAdultFareCents={unitAdult}
                 error={error ? decodeURIComponent(error) : null}
                 initialTravellers={draftList}
+                initialDocuments={stagedDocuments}
                 initialSpecialAssistance={q.specialAssistance}
                 baggageOptions={baggageOptions}
                 companionFareRates={companionFareRates}

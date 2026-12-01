@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import type { GstMode } from "@/lib/pricing/staffGst";
 
-export type GstMode = "none" | "exclusive" | "inclusive";
+export type { GstMode };
 
 export function resolveGstMode(input: {
   gstRateBps?: number | null;
@@ -31,13 +32,26 @@ const btnClass = (active: boolean) =>
 export function GstModeFields({
   name = "gstMode",
   defaultMode = "none",
+  value,
+  onChange,
+  note,
   className = "",
 }: {
   name?: string;
   defaultMode?: GstMode;
+  /** Controlled mode (walk-in form follows the automatic GST rule). */
+  value?: GstMode;
+  onChange?: (mode: GstMode) => void;
+  /** Replaces the default explanation under the options. */
+  note?: ReactNode;
   className?: string;
 }) {
-  const [mode, setMode] = useState<GstMode>(defaultMode);
+  const [own, setOwn] = useState<GstMode>(defaultMode);
+  const mode = value ?? own;
+  const setMode = (next: GstMode) => {
+    if (value === undefined) setOwn(next);
+    onChange?.(next);
+  };
 
   return (
     <fieldset className={`space-y-2 ${className}`.trim()}>
@@ -66,11 +80,11 @@ export function GstModeFields({
         ))}
       </div>
       <p className="text-xs text-muted">
-        {mode === "exclusive"
+        {note ?? (mode === "exclusive"
           ? "Exclusive: 10% GST is added on top of the fare (and service charge if any)."
           : mode === "inclusive"
             ? "Inclusive: amounts already include GST; the GST portion is shown but not added again."
-            : "None: no GST on this booking / invoice."}
+            : "None: no GST on this booking / invoice.")}
       </p>
     </fieldset>
   );

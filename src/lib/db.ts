@@ -13,7 +13,7 @@ const globalForPrisma = globalThis as unknown as {
 };
 
 /** Bump when Prisma models change so hot-reload drops a stale client. */
-const PRISMA_SCHEMA_VERSION = "companion-rates-audit-v1";
+const PRISMA_SCHEMA_VERSION = "travel-documents-v2";
 
 function isTransientDbError(error: unknown): boolean {
   const msg = error instanceof Error ? error.message : String(error);
