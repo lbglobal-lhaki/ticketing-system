@@ -142,14 +142,18 @@ model Flight {
   /// Sum of every cabin's fare-release seat pools (whole aircraft).
   totalSeats     Int
   remainingSeats Int
-  /// Structural payload for this departure (kg). Passengers and cargo share
-  /// it: every seated passenger is costed at `SiteSetting.passengerPayloadKg`
-  /// (default 100 kg incl. checked + cabin baggage), and whatever is left is
-  /// sellable as cargo. Paro departures carry less than Perth ones, so this is
-  /// set per flight rather than globally.
+  /// Structural payload for this departure (kg), split into a cargo allowance
+  /// and a seat share (payload − allowance). Every seated passenger is costed
+  /// at `SiteSetting.passengerPayloadKg`. Paro departures carry less than Perth
+  /// ones, so this is set per flight rather than globally.
   cargoPayloadKg Int        @default(13000)
   /// Cargo weight already committed on this departure (kg).
   cargoBookedKg  Int        @default(0)
+  /// Part of the payload set aside for cargo (kg). Cargo only ever draws on
+  /// this, so booking or blocking cargo never takes seats off sale.
+  cargoAllowanceKg Int      @default(0)
+  /// Allowance held back by staff (kg), e.g. freight arranged off the website.
+  cargoBlockedKg   Int      @default(0)
   /// Customers pay the charter catalogue, or the ticket-type prices on this flight.
   pricingSource  FlightPricingSource @default(charter)
   active         Boolean    @default(true)

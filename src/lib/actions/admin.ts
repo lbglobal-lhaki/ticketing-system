@@ -1,5 +1,6 @@
 "use server";
 
+import { cargoSplitProblem } from "@/lib/cargo/capacity";
 import { deleteTravelDocFiles, travelDocFilesFor } from "@/lib/travelDocs/server";
 import { formatAud } from "@/lib/pricing";
 import { recordAudit } from "@/lib/audit/auditLog";
@@ -61,6 +62,8 @@ export async function createFlightAction(
     departureTerminal: formData.get("departureTerminal") ?? undefined,
     arrivalTerminal: formData.get("arrivalTerminal") ?? undefined,
     cargoPayloadKg: formData.get("cargoPayloadKg") ?? undefined,
+    cargoAllowanceKg: formData.get("cargoAllowanceKg") ?? undefined,
+    cargoBlockedKg: formData.get("cargoBlockedKg") ?? undefined,
   });
 
   if (!parsed.success) {
@@ -108,6 +111,19 @@ export async function createFlightAction(
     remainingSeats: releases.reduce((s, r) => s + r.remainingSeats, 0),
   };
 
+  const cargo = {
+    payloadKg: data.cargoPayloadKg,
+    allowanceKg: data.cargoAllowanceKg ?? 0,
+    blockedKg: data.cargoBlockedKg ?? 0,
+    bookedKg: 0,
+  };
+  const cargoProblem = cargoSplitProblem(cargo);
+  if (cargoProblem) {
+    return formError(cargoProblem.message, {
+      [cargoProblem.field]: cargoProblem.message,
+    });
+  }
+
   const returnLegFlightId = parseReturnLegFlightId(formData);
 
   await prisma.flight.create({
@@ -123,7 +139,9 @@ export async function createFlightAction(
       currency: "AUD",
       totalSeats: totals.totalSeats,
       remainingSeats: totals.remainingSeats,
-      cargoPayloadKg: data.cargoPayloadKg,
+      cargoPayloadKg: cargo.payloadKg,
+      cargoAllowanceKg: cargo.allowanceKg,
+      cargoBlockedKg: cargo.blockedKg,
       pricingSource: "ticket_types",
       active: true,
       returnLegFlightId,
@@ -145,6 +163,7 @@ export async function createFlightAction(
 
   revalidatePath("/admin");
   revalidatePath("/flights");
+  revalidatePath("/cargo");
   revalidatePath("/");
   await recordAudit({ action: "flight.create", entityType: "flight", formData: formData });
   redirect("/admin?tab=flights&saved=added");
@@ -170,6 +189,8 @@ export async function updateFlightAction(
     departureTerminal: formData.get("departureTerminal") ?? undefined,
     arrivalTerminal: formData.get("arrivalTerminal") ?? undefined,
     cargoPayloadKg: formData.get("cargoPayloadKg") ?? undefined,
+    cargoAllowanceKg: formData.get("cargoAllowanceKg") ?? undefined,
+    cargoBlockedKg: formData.get("cargoBlockedKg") ?? undefined,
   });
 
   if (!parsed.success) {
@@ -224,11 +245,27 @@ export async function updateFlightAction(
     where: { id, deletedAt: null },
     select: {
       active: true,
+      cargoBookedKg: true,
+      cargoAllowanceKg: true,
+      cargoBlockedKg: true,
       fareReleases: { select: { id: true } },
     },
   });
   if (!existingFlight) {
     return formError("Flight not found");
+  }
+
+  const cargo = {
+    payloadKg: data.cargoPayloadKg,
+    allowanceKg: data.cargoAllowanceKg ?? existingFlight.cargoAllowanceKg,
+    blockedKg: data.cargoBlockedKg ?? existingFlight.cargoBlockedKg,
+    bookedKg: existingFlight.cargoBookedKg,
+  };
+  const cargoProblem = cargoSplitProblem(cargo);
+  if (cargoProblem) {
+    return formError(cargoProblem.message, {
+      [cargoProblem.field]: cargoProblem.message,
+    });
   }
 
   await prisma.$transaction(async (tx) => {
@@ -315,7 +352,9 @@ export async function updateFlightAction(
         arrivalTerminal: data.arrivalTerminal,
         totalSeats: totals.totalSeats,
         remainingSeats: totals.remainingSeats,
-        cargoPayloadKg: data.cargoPayloadKg,
+        cargoPayloadKg: cargo.payloadKg,
+        cargoAllowanceKg: cargo.allowanceKg,
+        cargoBlockedKg: cargo.blockedKg,
         pricingSource: "ticket_types",
         // Preserve hidden/removed status — editing must not republish a flight.
         active: existingFlight.active,
@@ -326,6 +365,7 @@ export async function updateFlightAction(
 
   revalidatePath("/admin");
   revalidatePath("/flights");
+  revalidatePath("/cargo");
   revalidatePath("/");
   await recordAudit({ action: "flight.update", entityType: "flight", formData: formData });
   redirect("/admin?tab=flights&saved=updated");

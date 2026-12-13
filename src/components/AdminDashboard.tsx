@@ -72,7 +72,7 @@ import {
   type AdminCargoRow,
 } from "@/components/CargoAdminPanel";
 import { SystemAnalyticsSection } from "@/components/SystemAnalyticsSection";
-import { flightPayloadFromRow, formatKg } from "@/lib/cargo/capacity";
+import { flightCargo, flightSeatsLeft, formatKg, seatsForWeight } from "@/lib/cargo/capacity";
 import type { CargoWeightOptionRow } from "@/lib/cargo/weightOptions";
 import {
   CARRY_ON_LABEL,
@@ -203,9 +203,13 @@ type FlightRow = {
   arrivalTerminal: string;
   totalSeats: number;
   remainingSeats: number;
-  /** Payload shared between passengers and cargo on this sector (kg). */
+  /** What the aircraft can lift on this sector (kg). */
   cargoPayloadKg: number;
   cargoBookedKg: number;
+  /** Share of the payload set aside for cargo (kg). */
+  cargoAllowanceKg: number;
+  /** Cargo allowance held back by staff (kg). */
+  cargoBlockedKg: number;
   active: boolean;
   returnLegFlightId: string | null;
   fareReleases: SavedFareRow[];
@@ -368,7 +372,7 @@ const PAGE_META: Record<Tab, { title: string; description: string }> = {
   settings: {
     title: "Pricing & capacity",
     description:
-      "Seat surcharges, extra baggage prices, cargo rates, and the payload passengers and freight share.",
+      "Seat surcharges, extra baggage prices, cargo rates, and the default payload for new flights.",
   },
   audit: {
     title: "Audit log",
@@ -526,6 +530,57 @@ function seatTotals(rows: SavedFareRow[]) {
       return acc;
     },
     { total: 0, remaining: 0 },
+  );
+}
+
+/** Live check on the flight form: do the seats and the cargo fit the payload? */
+function FlightWeightSummary({
+  payloadKg,
+  allowanceKg,
+  blockedKg,
+  bookedKg,
+  seats,
+  perPassengerKg,
+}: {
+  payloadKg: number;
+  allowanceKg: number;
+  blockedKg: number;
+  bookedKg: number;
+  seats: number;
+  perPassengerKg: number;
+}) {
+  const overKg = seats * perPassengerKg + allowanceKg - payloadKg;
+  const cargoLeftKg = flightCargo({
+    cargoAllowanceKg: allowanceKg,
+    cargoBlockedKg: blockedKg,
+    cargoBookedKg: bookedKg,
+  }).availableKg;
+  return (
+    <div className="space-y-3 sm:col-span-2" aria-live="polite">
+      <div className="rounded-card border border-line bg-background p-4 text-sm text-muted">
+        <p className="font-medium text-foreground">
+          Cargo: {formatKg(cargoLeftKg)} of {formatKg(allowanceKg)} left to sell
+        </p>
+        <p className="mt-1">
+          {formatKg(bookedKg)} booked, {formatKg(blockedKg)} blocked.
+        </p>
+        <p className="mt-3 font-medium text-foreground">
+          Seats: {seats} × {perPassengerKg} kg = {formatKg(seats * perPassengerKg)}
+        </p>
+        <p className="mt-1">
+          {formatKg(Math.max(0, payloadKg - allowanceKg))} of the payload is left
+          for seats after the cargo allowance.
+        </p>
+      </div>
+      {overKg > 0 ? (
+        <Alert tone="danger">
+          Seats and cargo together are {formatKg(overKg)} over the payload. You
+          can still save, but website checkout will stop at{" "}
+          {seatsForWeight(payloadKg, allowanceKg, perPassengerKg)} passengers. To
+          sell every seat, raise the payload or lower the cargo allowance.
+        </Alert>
+      ) : null}
+    </div>
   );
 }
 
@@ -791,9 +846,8 @@ export function AdminDashboard({
   const updateFlightSticky = useStickyAction(updateFlightAction);
   const [partnerFlightId, setPartnerFlightId] = useState("");
   const [payloadKg, setPayloadKg] = useState(String(settings.defaultPayloadKg));
-  const payloadSeatCap = Math.floor(
-    (Number(payloadKg) || 0) / Math.max(1, settings.passengerPayloadKg),
-  );
+  const [cargoAllowanceKg, setCargoAllowanceKg] = useState("0");
+  const [cargoBlockedKg, setCargoBlockedKg] = useState("0");
   const [bulkPriceCabin, setBulkPriceCabin] = useState<CabinClass>("business");
   const [bulkTierName, setBulkTierName] = useState(
     () => BUSINESS_FARE_TEMPLATE[0]!.name,
@@ -1527,6 +1581,8 @@ export function AdminDashboard({
     setEditingId(null);
     setPartnerFlightId("");
     setPayloadKg(String(settings.defaultPayloadKg));
+    setCargoAllowanceKg("0");
+    setCargoBlockedKg("0");
     setFareRows(defaultFareRows());
     selectTab("form");
   }
@@ -1538,6 +1594,8 @@ export function AdminDashboard({
       // get the real saved prices (not stale zeros from the previous flight).
       setPartnerFlightId(flight.returnLegFlightId ?? "");
       setPayloadKg(String(flight.cargoPayloadKg));
+      setCargoAllowanceKg(String(flight.cargoAllowanceKg));
+      setCargoBlockedKg(String(flight.cargoBlockedKg));
       setFareRows(
         flight.fareReleases.length > 0
           ? withUids(
@@ -1909,16 +1967,21 @@ export function AdminDashboard({
                           : ""}
                       </p>
                       {(() => {
-                        const payload = flightPayloadFromRow(
+                        const cargo = flightCargo(f);
+                        const seats = flightSeatsLeft(
                           f,
                           settings.passengerPayloadKg,
                         );
                         return (
                           <p className="text-sm text-muted">
-                            {formatKg(payload.availableKg)} cargo space left of{" "}
-                            {formatKg(payload.payloadKg)}
-                            {payload.payloadLimited
-                              ? ` · payload caps this flight at ${payload.seatsLeftByPayload} more passenger${payload.seatsLeftByPayload === 1 ? "" : "s"}`
+                            {cargo.allowanceKg > 0
+                              ? `Cargo: ${formatKg(cargo.availableKg)} of ${formatKg(cargo.allowanceKg)} left`
+                              : "Cargo: no allowance set, so none is on sale"}
+                            {f.cargoBlockedKg > 0
+                              ? ` (${formatKg(f.cargoBlockedKg)} blocked)`
+                              : ""}
+                            {seats.weightLimited
+                              ? ` · weight limit allows ${seats.seats} more passenger${seats.seats === 1 ? "" : "s"}`
                               : ""}
                           </p>
                         );
@@ -2264,8 +2327,8 @@ export function AdminDashboard({
             </FormSection>
 
             <FormSection
-              title="Payload"
-              description="Passengers and cargo share this weight. Each seated passenger is costed at the per-passenger weight set in Pricing & capacity, and the rest is sellable as cargo — so this is also what caps the passenger count on the sector."
+              title="Payload and cargo"
+              description="What the aircraft can lift, split between cargo and seats. Cargo bookings only use the cargo allowance, so they never take seats off sale."
             >
               <label className="space-y-1 text-sm">
                 <span className="text-xs font-medium uppercase tracking-[0.14em] text-muted">
@@ -2291,18 +2354,68 @@ export function AdminDashboard({
                 />
                 <FieldError error={flightSticky.fieldErrors.cargoPayloadKg} />
               </label>
-              <div className="rounded-card border border-line bg-background p-4 text-sm text-muted">
-                <p className="font-medium text-foreground">
-                  Room for {payloadSeatCap} passengers
-                </p>
-                <p className="mt-1">
-                  At {settings.passengerPayloadKg} kg each. Paro sectors
-                  typically lift less than Perth ones.
-                  {editing && editing.cargoBookedKg > 0
-                    ? ` ${editing.cargoBookedKg} kg of cargo is already booked on this flight.`
-                    : ""}
-                </p>
-              </div>
+              <label className="space-y-1 text-sm">
+                <span className="text-xs font-medium uppercase tracking-[0.14em] text-muted">
+                  Cargo allowance (kg)
+                </span>
+                <input
+                  name="cargoAllowanceKg"
+                  type="number"
+                  min={0}
+                  max={200000}
+                  step={1}
+                  required
+                  value={cargoAllowanceKg}
+                  onChange={(e) => setCargoAllowanceKg(e.target.value)}
+                  data-field-key="cargoAllowanceKg"
+                  aria-invalid={
+                    flightSticky.fieldErrors.cargoAllowanceKg ? true : undefined
+                  }
+                  className={labeledControlClass(
+                    fieldClass,
+                    flightSticky.fieldErrors.cargoAllowanceKg,
+                  )}
+                />
+                <span className="block text-xs text-muted">
+                  Set aside for cargo. 0 means no cargo is sold on this flight.
+                </span>
+                <FieldError error={flightSticky.fieldErrors.cargoAllowanceKg} />
+              </label>
+              <label className="space-y-1 text-sm">
+                <span className="text-xs font-medium uppercase tracking-[0.14em] text-muted">
+                  Blocked cargo (kg)
+                </span>
+                <input
+                  name="cargoBlockedKg"
+                  type="number"
+                  min={0}
+                  max={200000}
+                  step={1}
+                  required
+                  value={cargoBlockedKg}
+                  onChange={(e) => setCargoBlockedKg(e.target.value)}
+                  data-field-key="cargoBlockedKg"
+                  aria-invalid={
+                    flightSticky.fieldErrors.cargoBlockedKg ? true : undefined
+                  }
+                  className={labeledControlClass(
+                    fieldClass,
+                    flightSticky.fieldErrors.cargoBlockedKg,
+                  )}
+                />
+                <span className="block text-xs text-muted">
+                  Taken out of the cargo allowance, for freight not booked on the website. Seats are not affected.
+                </span>
+                <FieldError error={flightSticky.fieldErrors.cargoBlockedKg} />
+              </label>
+              <FlightWeightSummary
+                payloadKg={Number(payloadKg) || 0}
+                allowanceKg={Number(cargoAllowanceKg) || 0}
+                blockedKg={Number(cargoBlockedKg) || 0}
+                bookedKg={editing?.cargoBookedKg ?? 0}
+                seats={seatTotals(fareRows).total}
+                perPassengerKg={settings.passengerPayloadKg}
+              />
             </FormSection>
 
             <FormSection

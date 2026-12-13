@@ -238,7 +238,7 @@ export function SettingsAdminPanel({
 
       <Card
         title="Payload and capacity"
-        description="Passengers and cargo share one weight budget per departure. Each seated passenger is costed at the per-passenger weight below, and whatever is left is sellable as cargo. Override the payload on individual flights in Add / Edit."
+        description="Each departure's payload is split between seats and a cargo allowance. Each seated passenger is costed at the per-passenger weight below. Set the payload and cargo allowance on individual flights in Add / Edit."
       >
         <NumberField
           name="defaultPayloadKg"
@@ -265,9 +265,8 @@ export function SettingsAdminPanel({
             {maxPassengers} seats on an empty aircraft
           </p>
           <p className="mt-1">
-            Every seat sold removes {formatKg(settings.passengerPayloadKg)} of
-            sellable cargo, and every kilogram of cargo booked removes seats.
-            Sectors with a higher payload — Perth, for example — carry more
+            A flight&apos;s cargo allowance comes out of this first, and the
+            rest is for seats. Booking cargo never removes seats. Sectors with a higher payload — Perth, for example — carry more
             passengers, so set those flights individually.
           </p>
         </div>

@@ -91,7 +91,7 @@ export const flightFormSchema = z.object({
     .max(20, "Keep the terminal short, e.g. 1 or T2")
     .default(""),
   /**
-   * Structural payload for this sector (kg), shared by passengers and cargo.
+   * Structural payload for this sector (kg): seat share plus cargo allowance.
    * Paro departures lift less than Perth ones, hence per flight.
    */
   cargoPayloadKg: z.coerce
@@ -100,6 +100,19 @@ export const flightFormSchema = z.object({
     .min(0)
     .max(200_000)
     .default(13_000),
+  /** Optional so a form opened before these fields existed keeps the saved values. */
+  cargoAllowanceKg: z.coerce
+    .number()
+    .int("Use a whole number of kilograms")
+    .min(0, "Enter 0 or more")
+    .max(200_000)
+    .optional(),
+  cargoBlockedKg: z.coerce
+    .number()
+    .int("Use a whole number of kilograms")
+    .min(0, "Enter 0 or more")
+    .max(200_000)
+    .optional(),
 });
 
 /**

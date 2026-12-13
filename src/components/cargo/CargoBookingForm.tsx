@@ -47,7 +47,7 @@ export type CargoFlightOption = {
   departureLabel: string;
   flightNumber: string;
   availableKg: number;
-  payloadKg: number;
+  allowanceKg: number;
   usedPct: number;
 };
 
@@ -380,7 +380,7 @@ export function CargoBookingForm({
       <Section
         step={1}
         title="Flight"
-        description="Cargo shares the aircraft's payload with passengers, so space is confirmed against a specific departure."
+        description="Each departure has its own cargo space, so your booking is confirmed against a specific flight."
       >
         <Field label="Departure" required error={err("flightId")} wide>
           <select
@@ -418,7 +418,7 @@ export function CargoBookingForm({
               <div
                 className="mt-3 h-2 overflow-hidden rounded-full bg-line"
                 role="img"
-                aria-label={`${flight.usedPct}% of payload used`}
+                aria-label={`${flight.usedPct}% of cargo space taken`}
               >
                 <div
                   className="h-full rounded-full bg-[linear-gradient(90deg,#2563EB_0%,#DC2626_100%)]"
@@ -426,8 +426,8 @@ export function CargoBookingForm({
                 />
               </div>
               <p className="mt-2 text-xs text-muted">
-                {flight.usedPct}% of the {formatKg(flight.payloadKg)} payload is
-                taken by booked passengers and cargo.
+                {flight.usedPct}% of the {formatKg(flight.allowanceKg)} cargo
+                space on this flight is taken.
               </p>
             </div>
           </div>

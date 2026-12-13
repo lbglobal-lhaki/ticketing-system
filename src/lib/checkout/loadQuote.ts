@@ -1,5 +1,5 @@
 import { expireQuoteIfNeeded } from "@/lib/booking/confirmBooking";
-import { flightPayloadFromRow } from "@/lib/cargo/capacity";
+import { flightSeatsLeft } from "@/lib/cargo/capacity";
 import { prisma } from "@/lib/db";
 import { getSiteSettings, seatRatesFrom } from "@/lib/settings";
 import type { SeatRates } from "@/lib/seats/catalog";
@@ -50,14 +50,10 @@ export async function getCheckoutQuoteState(
   // Soft-held seats are already removed from remainingSeats — add them back
   // so this quote can still complete checkout.
   const held = quote.inventoryHeld ? Math.max(0, quote.heldSeats || 0) : 0;
-  // Seats are capped by the cabin pool *and* by what is left of the payload
-  // once booked cargo is deducted — the two share one weight budget.
+  // Capped by the cabin pool and by the seat share of the payload. Booked
+  // cargo has its own allowance, so it never reduces this.
   const seatsOn = (flight: typeof quote.flight) =>
-    Math.min(
-      flight.remainingSeats,
-      flightPayloadFromRow(flight, settings.passengerPayloadKg)
-        .seatsLeftByPayload,
-    ) + held;
+    flightSeatsLeft(flight, settings.passengerPayloadKg).seats + held;
   const outboundAvail = seatsOn(quote.flight);
   const returnAvail = quote.returnFlight
     ? seatsOn(quote.returnFlight)

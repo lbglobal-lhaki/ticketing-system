@@ -1,16 +1,15 @@
 /**
- * Passengers and cargo share one structural payload budget per departure.
+ * Each departure's payload is split into two separate weight budgets.
  *
- *   payloadKg      = what the aircraft can lift on that sector (per flight)
- *   perPassengerKg = body + checked + cabin baggage, costed per seated pax
+ *   payloadKg   = what the aircraft can lift on that sector (per flight)
+ *   allowanceKg = the part of it set aside for cargo (per flight)
  *
- *   usedKg      = seatsSold × perPassengerKg + cargoBookedKg
- *   availableKg = payloadKg − usedKg
+ *   cargo left = allowanceKg − booked − blocked by staff
+ *   seats left = (payloadKg − allowanceKg) ÷ perPassengerKg − seats sold
  *
- * So selling a seat removes `perPassengerKg` of sellable cargo, and selling
- * cargo removes seats. That is also why the passenger cap differs by sector:
- * 13 000 kg out of Paro is 130 seats, while Perth's 14 000 kg is 140 — the
- * limit is the payload, not the cabin, so it lives on the Flight row.
+ * The budgets never draw on each other: booking or blocking cargo leaves seats
+ * alone, and selling seats leaves cargo alone. Only staff move the line
+ * between them, by changing the allowance.
  */
 
 /** A320neo charter default — Paro sector. Perth flights are set higher. */
@@ -18,98 +17,90 @@ export const DEFAULT_PAYLOAD_KG = 13_000;
 /** Per seated passenger: body + checked baggage + cabin baggage. */
 export const DEFAULT_PASSENGER_PAYLOAD_KG = 100;
 
-export type PayloadInput = {
-  /** Structural payload for the sector (kg). */
-  payloadKg: number;
-  /** Weight budget per seated passenger (kg). */
-  perPassengerKg: number;
-  /** Seats already sold or held. */
-  seatsSold: number;
-  /** Cargo weight already committed (kg). */
+export type FlightCapacityRow = {
+  totalSeats: number;
+  remainingSeats: number;
+  cargoPayloadKg: number;
+  cargoAllowanceKg: number;
   cargoBookedKg: number;
-  /** Seats still in the fare pools — the cabin-side limit. */
-  remainingSeats?: number;
-};
-
-export type PayloadBreakdown = {
-  payloadKg: number;
-  perPassengerKg: number;
-  seatsSold: number;
-  /** Payload consumed by passengers already booked. */
-  passengerKg: number;
-  cargoBookedKg: number;
-  usedKg: number;
-  /** Cargo weight still sellable. */
-  availableKg: number;
-  /** Seats the payload allows in total, ignoring the cabin. */
-  maxPassengers: number;
-  /** Extra passengers the remaining payload allows. */
-  seatsLeftByPayload: number;
-  /** Seats actually sellable — the tighter of cabin pool and payload. */
-  bookableSeats: number;
-  /** 0–100, for capacity bars. */
-  usedPct: number;
-  /** True when payload, not empty seats, is what stops the next sale. */
-  payloadLimited: boolean;
+  cargoBlockedKg: number;
 };
 
 function toInt(value: number, fallback = 0) {
   return Number.isFinite(value) ? Math.max(0, Math.floor(value)) : fallback;
 }
 
-export function flightPayload(input: PayloadInput): PayloadBreakdown {
-  const payloadKg = toInt(input.payloadKg, DEFAULT_PAYLOAD_KG);
-  const perPassengerKg = Math.max(
-    1,
-    toInt(input.perPassengerKg, DEFAULT_PASSENGER_PAYLOAD_KG),
-  );
-  const seatsSold = toInt(input.seatsSold);
-  const cargoBookedKg = toInt(input.cargoBookedKg);
-
-  const passengerKg = seatsSold * perPassengerKg;
-  const usedKg = passengerKg + cargoBookedKg;
-  const availableKg = Math.max(0, payloadKg - usedKg);
-
-  const maxPassengers = Math.floor(payloadKg / perPassengerKg);
-  const seatsLeftByPayload = Math.floor(availableKg / perPassengerKg);
-  const remainingSeats =
-    input.remainingSeats == null
-      ? seatsLeftByPayload
-      : toInt(input.remainingSeats);
-
+/** Cargo side of a flight. Seats are deliberately not an input. */
+export function flightCargo(
+  flight: Pick<FlightCapacityRow, "cargoAllowanceKg" | "cargoBookedKg" | "cargoBlockedKg">,
+) {
+  const allowanceKg = toInt(flight.cargoAllowanceKg);
+  const takenKg = toInt(flight.cargoBookedKg) + toInt(flight.cargoBlockedKg);
   return {
-    payloadKg,
-    perPassengerKg,
-    seatsSold,
-    passengerKg,
-    cargoBookedKg,
-    usedKg,
-    availableKg,
-    maxPassengers,
-    seatsLeftByPayload,
-    bookableSeats: Math.min(remainingSeats, seatsLeftByPayload),
-    usedPct: payloadKg > 0 ? Math.min(100, Math.round((usedKg / payloadKg) * 100)) : 0,
-    payloadLimited: seatsLeftByPayload < remainingSeats,
+    allowanceKg,
+    availableKg: Math.max(0, allowanceKg - takenKg),
+    /** 0–100, for capacity bars. */
+    usedPct: allowanceKg > 0 ? Math.min(100, Math.round((takenKg / allowanceKg) * 100)) : 100,
   };
 }
 
-/** Payload breakdown straight off a Flight row. */
-export function flightPayloadFromRow(
-  flight: {
-    totalSeats: number;
-    remainingSeats: number;
-    cargoPayloadKg: number;
-    cargoBookedKg: number;
-  },
+/**
+ * Seats still sellable: the tighter of the fare pools and the seat share of
+ * the payload. Cargo bookings are deliberately not an input.
+ */
+export function flightSeatsLeft(
+  flight: Pick<
+    FlightCapacityRow,
+    "totalSeats" | "remainingSeats" | "cargoPayloadKg" | "cargoAllowanceKg"
+  >,
   perPassengerKg: number,
-): PayloadBreakdown {
-  return flightPayload({
-    payloadKg: flight.cargoPayloadKg,
-    perPassengerKg,
-    seatsSold: Math.max(0, flight.totalSeats - flight.remainingSeats),
-    cargoBookedKg: flight.cargoBookedKg,
-    remainingSeats: flight.remainingSeats,
-  });
+) {
+  const sold = Math.max(0, flight.totalSeats - flight.remainingSeats);
+  const byWeight = Math.max(
+    0,
+    seatsForWeight(flight.cargoPayloadKg, flight.cargoAllowanceKg, perPassengerKg) - sold,
+  );
+  const remaining = toInt(flight.remainingSeats);
+  return {
+    seats: Math.min(remaining, byWeight),
+    /** True when weight, not empty seats, is what stops the next sale. */
+    weightLimited: byWeight < remaining,
+  };
+}
+
+/** Passengers the payload can carry once the cargo allowance is set aside. */
+export function seatsForWeight(payloadKg: number, allowanceKg: number, perPassengerKg: number) {
+  const perPassenger = Math.max(1, toInt(perPassengerKg, DEFAULT_PASSENGER_PAYLOAD_KG));
+  return Math.floor(Math.max(0, toInt(payloadKg) - toInt(allowanceKg)) / perPassenger);
+}
+
+/** Why a payload / allowance / blocked combination can't be saved, if it can't. */
+export function cargoSplitProblem(input: {
+  payloadKg: number;
+  allowanceKg: number;
+  blockedKg: number;
+  bookedKg: number;
+}): { field: "cargoAllowanceKg" | "cargoBlockedKg"; message: string } | null {
+  const { payloadKg, allowanceKg, blockedKg, bookedKg } = input;
+  if (allowanceKg > payloadKg) {
+    return {
+      field: "cargoAllowanceKg",
+      message: `Cargo allowance can't be more than the ${formatKg(payloadKg)} payload`,
+    };
+  }
+  if (allowanceKg < bookedKg) {
+    return {
+      field: "cargoAllowanceKg",
+      message: `${formatKg(bookedKg)} of cargo is already booked on this flight, so the allowance can't be lower than that`,
+    };
+  }
+  if (bookedKg + blockedKg > allowanceKg) {
+    return {
+      field: "cargoBlockedKg",
+      message: `Only ${formatKg(allowanceKg - bookedKg)} of the cargo allowance is free to block`,
+    };
+  }
+  return null;
 }
 
 /** Cargo charge for a weight, honouring the minimum. 0 rate = quote offline. */

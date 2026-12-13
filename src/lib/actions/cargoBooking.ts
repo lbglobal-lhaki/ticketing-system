@@ -8,7 +8,7 @@ import {
   buildCargoAnswers,
   cargoBookingFromForm,
 } from "@/lib/cargo/bookingForm";
-import { flightPayloadFromRow, formatKg } from "@/lib/cargo/capacity";
+import { flightCargo, formatKg } from "@/lib/cargo/capacity";
 import { cargoGstRateBpsFromEnv, priceCargoCharges } from "@/lib/cargo/gst";
 import { canonicalNotificationKey } from "@/lib/cargo/lifecycle";
 import { processCargoNotifications } from "@/lib/cargo/notifications";
@@ -22,7 +22,6 @@ import {
   zodFieldErrors,
   type FormActionResult,
 } from "@/lib/forms/formAction";
-import { getSiteSettings } from "@/lib/settings";
 import { requestContext } from "@/lib/audit/auditLog";
 import {
   formatActualKg,
@@ -35,8 +34,8 @@ import {
 } from "@/lib/cargo/weightOptions";
 
 /**
- * Public cargo booking. Weight is checked against the payload left on the
- * chosen departure after seated passengers, then committed with a conditional
+ * Public cargo booking. Weight is checked against the cargo allowance left on
+ * the chosen departure (seats are separate), then committed with a conditional
  * update so two simultaneous bookings cannot oversell the hold.
  */
 export async function submitCargoBookingAction(
@@ -69,7 +68,6 @@ export async function submitCargoBookingAction(
 
   let parcelNumber = "";
   try {
-    const settings = await getSiteSettings();
     const flight = await prisma.flight.findFirst({
       where: { id: input.flightId, active: true, deletedAt: null },
     });
@@ -111,15 +109,15 @@ export async function submitCargoBookingAction(
       });
     }
 
-    const payload = flightPayloadFromRow(flight, settings.passengerPayloadKg);
-    if (quoted.weightKg > payload.availableKg) {
+    const { availableKg } = flightCargo(flight);
+    if (quoted.weightKg > availableKg) {
       return formFail(
-        `Only ${formatKg(payload.availableKg)} of cargo space is left on this flight`,
+        `Only ${formatKg(availableKg)} of cargo space is left on this flight`,
         {
           weightOptionId:
-            payload.availableKg > 0
+            availableKg > 0
               ? `Choose a smaller option, or another flight`
-              : "This flight is full — choose another departure",
+              : "Cargo is full on this flight — choose another departure",
         },
       );
     }
@@ -167,17 +165,16 @@ export async function submitCargoBookingAction(
 
     await prisma.$transaction(async (tx) => {
       // Re-check under the same guard we validated with — another booking may
-      // have taken the space between the read above and here.
-      const maxCargoKg = payload.payloadKg - payload.passengerKg;
-      const claimed = await tx.flight.updateMany({
-        where: {
-          id: flight.id,
-          active: true,
-          cargoBookedKg: { lte: maxCargoKg - weightKg },
-        },
-        data: { cargoBookedKg: { increment: weightKg } },
-      });
-      if (claimed.count !== 1) {
+      // have taken the space, or staff may have changed the allowance. Raw so
+      // the row's current values are compared, not the ones read above.
+      const claimed = await tx.$executeRaw`
+        UPDATE "Flight"
+        SET "cargoBookedKg" = "cargoBookedKg" + ${weightKg}
+        WHERE "id" = ${flight.id}
+          AND "active" = true
+          AND "cargoBookedKg" + "cargoBlockedKg" + ${weightKg} <= "cargoAllowanceKg"
+      `;
+      if (Number(claimed) !== 1) {
         throw new Error(
           "That cargo space was just taken — please choose another flight",
         );

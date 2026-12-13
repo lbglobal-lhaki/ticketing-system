@@ -5,13 +5,12 @@ import {
   CargoBookingForm,
   type CargoFlightOption,
 } from "@/components/cargo/CargoBookingForm";
-import { flightPayloadFromRow, formatKg } from "@/lib/cargo/capacity";
+import { flightCargo, formatKg } from "@/lib/cargo/capacity";
 import { formatFlightDate } from "@/lib/datetime";
 import { prisma } from "@/lib/db";
 import { airportCity } from "@/lib/format";
 import { cargoGstRateBpsFromEnv } from "@/lib/cargo/gst";
 import { listSellableCargoWeightOptions } from "@/lib/cargo/weightOptions.server";
-import { getSiteSettings } from "@/lib/settings";
 
 export const metadata: Metadata = {
   title: "Air cargo booking",
@@ -25,7 +24,7 @@ export const maxDuration = 60;
 const HIGHLIGHTS = [
   {
     title: "Space confirmed on a real flight",
-    body: "You pick the departure, and we hold the weight against that aircraft's payload — not a waitlist.",
+    body: "You pick the departure, and we hold the weight in that aircraft's cargo space — not a waitlist.",
   },
   {
     title: "One form, no attachments",
@@ -38,10 +37,7 @@ const HIGHLIGHTS = [
 ];
 
 export default async function CargoPage() {
-  const [settings, weightOptions] = await Promise.all([
-    getSiteSettings(),
-    listSellableCargoWeightOptions(),
-  ]);
+  const weightOptions = await listSellableCargoWeightOptions();
 
   const now = new Date();
   const flights = await prisma.flight.findMany({
@@ -52,16 +48,16 @@ export default async function CargoPage() {
 
   const options: CargoFlightOption[] = flights
     .map((flight) => {
-      const payload = flightPayloadFromRow(flight, settings.passengerPayloadKg);
+      const cargo = flightCargo(flight);
       return {
         id: flight.id,
         origin: flight.origin,
         route: `${airportCity(flight.origin)} → ${airportCity(flight.destination)}`,
         departureLabel: formatFlightDate(flight.departureAt),
         flightNumber: `${flight.airline} ${flight.flightNumber}`.trim(),
-        availableKg: payload.availableKg,
-        payloadKg: payload.payloadKg,
-        usedPct: payload.usedPct,
+        availableKg: cargo.availableKg,
+        allowanceKg: cargo.allowanceKg,
+        usedPct: cargo.usedPct,
       };
     })
     .filter((option) => option.availableKg > 0);
@@ -81,9 +77,8 @@ export default async function CargoPage() {
               Send cargo on the same aircraft as our passengers
             </h1>
             <p className="mt-4 max-w-2xl text-sm text-white/85 sm:text-base">
-              Every departure carries a fixed payload shared between passengers
-              and freight. Book below and we reserve your weight on that
-              specific flight.
+              Every departure has its own space set aside for freight. Book
+              below and we reserve your weight on that specific flight.
             </p>
             {options.length > 0 ? (
               <p className="mt-6 inline-flex items-center rounded-full bg-white/15 px-4 py-2 text-sm font-semibold text-white backdrop-blur-sm">

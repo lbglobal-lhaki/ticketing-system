@@ -562,6 +562,8 @@ export default async function AdminPage({
               remainingSeats: f.remainingSeats,
               cargoPayloadKg: f.cargoPayloadKg,
               cargoBookedKg: f.cargoBookedKg,
+              cargoAllowanceKg: f.cargoAllowanceKg,
+              cargoBlockedKg: f.cargoBlockedKg,
               active: f.active,
               returnLegFlightId: f.returnLegFlightId,
               fareReleases: f.fareReleases.map((r) => ({
